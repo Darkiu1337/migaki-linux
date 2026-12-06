@@ -648,7 +648,7 @@ ApplicationWindow {
                                     void translator.language
                                     switch (fam) {
                                     case "cnn": return qsTr("Anime4K Restore")
-                                    case "soft": return qsTr("Anime4K Soft")
+                                    case "soft": return qsTr("Anime4K Restore Soft")
                                     case "clear": return qsTr("3D")
                                     default: return prettyFamilyKey(fam)
                                     }
