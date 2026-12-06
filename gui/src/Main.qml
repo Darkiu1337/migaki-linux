@@ -1414,32 +1414,48 @@ ApplicationWindow {
                                                 }
                                             }
 
-                                            TextField {
-                                                id: customFpsField
-                                                objectName: "customFpsField"
+                                            Rectangle {
                                                 visible: perfRow.isCustomFps || perfRow.customFpsEditing
                                                 Layout.preferredWidth: 56
                                                 implicitHeight: 24
-                                                topInset: 0
-                                                bottomInset: 0
-                                                topPadding: 2
-                                                bottomPadding: 2
-                                                leftPadding: 6
-                                                rightPadding: 6
-                                                horizontalAlignment: TextInput.AlignHCenter
-                                                font.pixelSize: theme.textSize - 2
-                                                placeholderText: "FPS"
-                                                text: perfRow.isCustomFps ? perfRow.curFps : ""
-                                                validator: IntValidator { bottom: 1; top: 999 }
-                                                onAccepted: {
-                                                    perfRow.commitCustomFps()
-                                                    focus = false
+                                                radius: Math.min(3, theme.radius)
+                                                color: theme.background
+                                                border.width: 1
+                                                border.color: customFpsField.activeFocus ? theme.accent : theme.border
+
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    visible: customFpsField.text.length === 0
+                                                    text: "FPS"
+                                                    font.pixelSize: theme.textSize - 2
+                                                    color: theme.muted
                                                 }
-                                                onEditingFinished: perfRow.commitCustomFps()
-                                                Keys.onEscapePressed: {
-                                                    text = perfRow.isCustomFps ? perfRow.curFps : ""
-                                                    perfRow.customFpsEditing = false
-                                                    focus = false
+
+                                                TextInput {
+                                                    id: customFpsField
+                                                    objectName: "customFpsField"
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 6
+                                                    anchors.rightMargin: 6
+                                                    verticalAlignment: TextInput.AlignVCenter
+                                                    horizontalAlignment: TextInput.AlignHCenter
+                                                    font.pixelSize: theme.textSize - 2
+                                                    color: theme.foreground
+                                                    selectionColor: theme.accent
+                                                    selectedTextColor: theme.accentForeground
+                                                    clip: true
+                                                    text: perfRow.isCustomFps ? perfRow.curFps : ""
+                                                    validator: IntValidator { bottom: 1; top: 999 }
+                                                    onAccepted: {
+                                                        perfRow.commitCustomFps()
+                                                        focus = false
+                                                    }
+                                                    onEditingFinished: perfRow.commitCustomFps()
+                                                    Keys.onEscapePressed: {
+                                                        text = perfRow.isCustomFps ? perfRow.curFps : ""
+                                                        perfRow.customFpsEditing = false
+                                                        focus = false
+                                                    }
                                                 }
                                             }
 
