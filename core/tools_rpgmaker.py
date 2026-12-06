@@ -1227,6 +1227,8 @@ def disable_incompatible_mz_plugins(
 
 def _candidate_js_dirs(game_dir: str | Path) -> list[Path]:
     root = Path(game_dir)
+    if root.is_file():
+        root = root.parent
     candidates: list[Path] = []
     if root.name == "js":
         candidates.append(root)

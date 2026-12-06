@@ -127,6 +127,46 @@ Item {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                visible: Boolean(backend.addDraft.candidates && backend.addDraft.candidates.length > 1)
+                spacing: 12
+                Label {
+                    text: qsTr("Launch Target")
+                    font.pixelSize: theme.textSize
+                    color: theme.muted
+                }
+                ComboBox {
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    font.pixelSize: theme.textSize
+                    Material.roundedScale: theme.radius
+                    model: backend.addDraft.candidates || []
+                    textRole: "label"
+                    currentIndex: {
+                        const cands = backend.addDraft.candidates || []
+                        const curPath = backend.addDraft.path || ""
+                        const curRunner = backend.addDraft.runner || ""
+                        for (let i = 0; i < cands.length; ++i) {
+                            if (cands[i].path === curPath && cands[i].runner === curRunner)
+                                return i
+                        }
+                        for (let i = 0; i < cands.length; ++i) {
+                            if (cands[i].path === curPath)
+                                return i
+                        }
+                        return 0
+                    }
+                    onActivated: function(idx) {
+                        const cands = backend.addDraft.candidates || []
+                        if (idx >= 0 && idx < cands.length)
+                            backend.selectAddCandidate(cands[idx].path, cands[idx].runner)
+                    }
+                }
+            }
+
             TextField {
                 id: nameField
                 Layout.fillWidth: true

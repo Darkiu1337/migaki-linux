@@ -67,6 +67,33 @@ def pe_arch(path: str | Path) -> str:
         return ""
 
 
+def list_windows_exes(directory: str | Path) -> list[str]:
+    """Return sorted full paths of all non-helper Windows `.exe` files in `directory`."""
+    d = str(directory)
+    if not os.path.isdir(d):
+        return []
+    exes: list[str] = []
+    try:
+        for fn in sorted(os.listdir(d)):
+            if not fn.lower().endswith(".exe"):
+                continue
+            p = os.path.join(d, fn)
+            if os.path.isfile(p) and not is_helper_exe(p):
+                exes.append(p)
+    except OSError:
+        return []
+    return exes
+
+
+def _is_alternate_rpgmaker_exe(path: str | Path) -> bool:
+    """True for a non-stock Windows `.exe` inside an RPG Maker folder (e.g. `Game_en.exe`)."""
+    p = str(path or "")
+    if not p or not os.path.isfile(p):
+        return False
+    base = os.path.basename(p).lower()
+    return base.endswith(".exe") and base != "game.exe" and not is_helper_exe(p) and is_windows_pe(p)
+
+
 def main_exe(directory: str | Path) -> str:
     """Pick the main Windows executable in `directory`, or '' if ambiguous."""
     d = str(directory)
@@ -191,6 +218,11 @@ def detect_engine(target: str | Path) -> tuple[str, str, str, str, str]:
         or os.path.isfile(os.path.join(d, "www", "js", "rmmz_core.js"))
     ):
         core = "MZ" if os.path.isfile(os.path.join(d, "www", "js", "rmmz_core.js")) else "MV"
+        if _is_alternate_rpgmaker_exe(t):
+            return ("rpgmaker-mv", "proton", "high", d, f"RPG Maker {core} ({os.path.basename(t)})")
+        alts = [os.path.basename(p) for p in list_windows_exes(d) if os.path.basename(p).lower() != "game.exe"]
+        if alts:
+            return ("rpgmaker-mv", "rpgmaker", "high", d, f"RPG Maker {core} (+ {', '.join(alts)})")
         return ("rpgmaker-mv", "rpgmaker", "high", d, f"RPG Maker {core}")
 
     root_idx = os.path.join(d, "index.html")
@@ -201,6 +233,11 @@ def detect_engine(target: str | Path) -> tuple[str, str, str, str, str]:
         core = "MZ" if os.path.isfile(os.path.join(d, "js", "rmmz_core.js")) else "MV"
         if base == "www":
             return ("rpgmaker-mv", "rpgmaker", "high", os.path.dirname(d), f"RPG Maker {core} (www/ depth)")
+        if _is_alternate_rpgmaker_exe(t):
+            return ("rpgmaker-mv", "proton", "high", d, f"RPG Maker {core} ({os.path.basename(t)})")
+        alts = [os.path.basename(p) for p in list_windows_exes(d) if os.path.basename(p).lower() != "game.exe"]
+        if alts:
+            return ("rpgmaker-mv", "rpgmaker", "high", d, f"RPG Maker {core} (+ {', '.join(alts)})")
         return ("rpgmaker-mv", "rpgmaker", "high", d, f"RPG Maker {core} desktop export")
 
     # 2. RPG Maker XP / VX / VX Ace (RGSS)
@@ -297,10 +334,14 @@ def launch_target(target: str | Path) -> str:
     t = str(target or "").strip()
     if not t:
         return ""
-    engine, _runner, _conf, root, _detail = detect_engine(t)
+    engine, runner, _conf, root, _detail = detect_engine(t)
     if engine == "renpy-native":
         return renpy_launcher(root) or t
-    if engine in ("rpgmaker-mv", "tyrano"):
+    if engine == "rpgmaker-mv":
+        if runner == "proton" and os.path.isfile(t) and is_windows_pe(t):
+            return os.path.abspath(t)
+        return root
+    if engine == "tyrano":
         return root
     if engine in ("renpy-windows", "unity-windows", "rpgmaker-xp", "kirikiri", "electron", "godot-windows", "exe"):
         if os.path.isfile(t) and is_windows_pe(t) and not is_helper_exe(t):
@@ -388,6 +429,50 @@ def reconcile(path: str | Path, runner: str) -> dict:
     return {"runner": out_runner, "target": target, "severity": sev, "message": msg}
 
 
+def launch_candidates(path: str | Path) -> list[dict]:
+    """Return selectable launch targets `{label, path, runner}` when multiple exist.
+
+    Covers RPG Maker MV/MZ folders with patched/translated executables (e.g. `Game_en.exe`
+    alongside `Game.exe`) as well as multi-executable Windows/Ren'Py folders.
+    """
+    t = str(path or "").strip()
+    if not t or not os.path.exists(t):
+        return []
+    engine, _runner, _conf, root, _detail = detect_engine(t)
+    if not root or not os.path.isdir(root):
+        return []
+
+    exes = list_windows_exes(root)
+    # Sort non-stock `.exe`s (e.g. Game_en.exe) before stock Game.exe so patches are prominent.
+    ordered_exes = sorted(exes, key=lambda p: (os.path.basename(p).lower() == "game.exe", os.path.basename(p).lower()))
+
+    if engine == "rpgmaker-mv":
+        alts = [p for p in ordered_exes if os.path.basename(p).lower() != "game.exe"]
+        if not alts and len(ordered_exes) <= 1:
+            return []
+        core = "MZ" if (
+            os.path.isfile(os.path.join(root, "www", "js", "rmmz_core.js"))
+            or os.path.isfile(os.path.join(root, "js", "rmmz_core.js"))
+        ) else "MV"
+        cands = [{"label": f"RPG Maker {core} (Linux)", "path": root, "runner": "rpgmaker"}]
+        for exe in ordered_exes:
+            cands.append({"label": f"{os.path.basename(exe)} (Proton)", "path": exe, "runner": "proton"})
+        return cands
+
+    if engine == "renpy-native":
+        sh = renpy_launcher(root)
+        if sh and len(ordered_exes) > 1:
+            cands = [{"label": f"{os.path.basename(sh)} (Linux)", "path": sh, "runner": "native"}]
+            for exe in ordered_exes:
+                cands.append({"label": f"{os.path.basename(exe)} (Proton)", "path": exe, "runner": "proton"})
+            return cands
+        return []
+
+    if len(ordered_exes) > 1:
+        return [{"label": f"{os.path.basename(exe)} (Proton)", "path": exe, "runner": "proton"} for exe in ordered_exes]
+    return []
+
+
 def detect_summary(path: str | Path) -> dict:
     """Full structured detection result for the GUI and CLI."""
     engine, runner, confidence, root, detail = detect_engine(path)
@@ -403,6 +488,7 @@ def detect_summary(path: str | Path) -> dict:
         "detail": detail,
         "target": target,
         "arch": arch,
+        "candidates": launch_candidates(path) if path else [],
         "supports_rpgmaker_tools": is_rpgmaker,
         "supports_renpy_tools": is_renpy,
     }

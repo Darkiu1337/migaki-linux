@@ -1563,6 +1563,45 @@ ApplicationWindow {
                                                         onEditingFinished: if (text.trim() !== "") backend.updateField("name", text.trim())
                                                     }
 
+                                                    Label {
+                                                        visible: Boolean(backend.selectedTools && backend.selectedTools.detect && backend.selectedTools.detect.candidates && backend.selectedTools.detect.candidates.length > 1)
+                                                        text: qsTr("Launch Target")
+                                                        font.pixelSize: theme.textSize - 1
+                                                        color: theme.muted
+                                                    }
+                                                    ComboBox {
+                                                        visible: Boolean(backend.selectedTools && backend.selectedTools.detect && backend.selectedTools.detect.candidates && backend.selectedTools.detect.candidates.length > 1)
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        font.pixelSize: theme.textSize - 1
+                                                        Material.roundedScale: theme.radius
+                                                        model: (backend.selectedTools && backend.selectedTools.detect && backend.selectedTools.detect.candidates)
+                                                               ? backend.selectedTools.detect.candidates
+                                                               : []
+                                                        textRole: "label"
+                                                        currentIndex: {
+                                                            const cands = model || []
+                                                            const curPath = win.curGame.path || ""
+                                                            const curRunner = win.curGame.runner || ""
+                                                            for (let i = 0; i < cands.length; ++i) {
+                                                                if (cands[i].path === curPath && cands[i].runner === curRunner)
+                                                                    return i
+                                                            }
+                                                            for (let i = 0; i < cands.length; ++i) {
+                                                                if (cands[i].path === curPath)
+                                                                    return i
+                                                            }
+                                                            return 0
+                                                        }
+                                                        onActivated: function(idx) {
+                                                            const cands = model || []
+                                                            if (idx >= 0 && idx < cands.length)
+                                                                backend.selectLaunchTarget(cands[idx].path, cands[idx].runner)
+                                                        }
+                                                    }
+
                                                     Label { text: qsTr("Runner"); font.pixelSize: theme.textSize - 1; color: theme.muted }
                                                     ComboBox {
                                                         Layout.fillWidth: true

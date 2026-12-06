@@ -42,6 +42,32 @@ class DetectTests(unittest.TestCase):
             self.assertEqual(eng2, "rpgmaker-mv")
             self.assertEqual(det_root2, str(root))
 
+    def test_detects_rpgmaker_alternate_patched_exe_and_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "DualLangRPG"
+            (root / "www" / "js").mkdir(parents=True)
+            (root / "www" / "index.html").write_text("<html></html>")
+            (root / "www" / "js" / "rpg_core.js").write_text("// mv")
+            _write_fake_pe(root / "Game.exe", 0x014C)
+            en_exe = root / "Game_en.exe"
+            _write_fake_pe(en_exe, 0x8664)
+
+            # Selecting the folder still defaults to rpgmaker, but exposes all candidates.
+            folder_summary = detect.detect_summary(root)
+            self.assertEqual(folder_summary["engine"], "rpgmaker-mv")
+            self.assertEqual(folder_summary["runner"], "rpgmaker")
+            self.assertTrue(folder_summary["supports_rpgmaker_tools"])
+            cand_paths = [c["path"] for c in folder_summary["candidates"]]
+            self.assertEqual(cand_paths, [str(root), str(en_exe), str(root / "Game.exe")])
+
+            # Picking Game_en.exe directly keeps Proton + Game_en.exe while preserving RPG Maker tools.
+            exe_summary = detect.detect_summary(en_exe)
+            self.assertEqual(exe_summary["engine"], "rpgmaker-mv")
+            self.assertEqual(exe_summary["runner"], "proton")
+            self.assertEqual(exe_summary["target"], str(en_exe))
+            self.assertTrue(exe_summary["supports_rpgmaker_tools"])
+            self.assertEqual(len(exe_summary["candidates"]), 3)
+
     def test_detects_renpy_native_vs_windows(self):
         with tempfile.TemporaryDirectory() as tmp:
             nat = Path(tmp) / "RenNative"

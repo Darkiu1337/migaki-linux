@@ -113,6 +113,7 @@ public:
     Q_INVOKABLE void reloadFromDisk();
 
     Q_INVOKABLE void updateField(const QString &field, const QVariant &value);
+    Q_INVOKABLE void selectLaunchTarget(const QString &path, const QString &runner);
     Q_INVOKABLE void updateTranslateField(const QString &field, const QVariant &value);
     Q_INVOKABLE void updateUpscaleFilter(const QString &filter);
     Q_INVOKABLE void updateUpscaleRender(const QString &render);
@@ -131,6 +132,7 @@ public:
 
     Q_INVOKABLE void resetAddDraft();
     Q_INVOKABLE void setAddDraftField(const QString &field, const QVariant &value);
+    Q_INVOKABLE void selectAddCandidate(const QString &path, const QString &runner);
     Q_INVOKABLE void inspectAddPath(const QString &path);
     Q_INVOKABLE void browseAddFile();
     Q_INVOKABLE void browseAddFolder();

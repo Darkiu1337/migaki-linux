@@ -556,6 +556,44 @@ void Backend::updateField(const QString &field, const QVariant &value) {
         return;
     QJsonObject g = m_games.value(m_selectedGid).toObject();
     g.insert(field, QJsonValue::fromVariant(value));
+
+    if (field == "runner") {
+        const QString newRunner = value.toString();
+        const QString curPath = g.value("path").toString();
+        const QFileInfo fi(curPath);
+        if (newRunner == "rpgmaker" && fi.isFile()) {
+            const QString detRoot = m_selectedTools.value("detect").toMap().value("root").toString();
+            g.insert("path", (!detRoot.isEmpty() && QFileInfo(detRoot).isDir()) ? detRoot : fi.absolutePath());
+        } else if (newRunner == "proton" && fi.isDir()) {
+            QString pickedExe;
+            const QVariantList cands = m_selectedTools.value("detect").toMap().value("candidates").toList();
+            for (const QVariant &cv : cands) {
+                const QVariantMap cm = cv.toMap();
+                if (cm.value("runner").toString() == "proton" && QFileInfo(cm.value("path").toString()).isFile()) {
+                    pickedExe = cm.value("path").toString();
+                    break;
+                }
+            }
+            if (pickedExe.isEmpty()) {
+                QDir dir(curPath);
+                const QStringList exes = dir.entryList({"*.exe", "*.EXE"}, QDir::Files, QDir::Name);
+                for (const QString &fn : exes) {
+                    const QString low = fn.toLower();
+                    if (low.contains("uninstall") || low.contains("setup") || low.startsWith("notification_helper"))
+                        continue;
+                    if (low != "game.exe") {
+                        pickedExe = dir.filePath(fn);
+                        break;
+                    }
+                    if (pickedExe.isEmpty())
+                        pickedExe = dir.filePath(fn);
+                }
+            }
+            if (!pickedExe.isEmpty())
+                g.insert("path", pickedExe);
+        }
+    }
+
     m_games.insert(m_selectedGid, g);
     saveGamesStore();
     emit gamesChanged();
@@ -565,6 +603,25 @@ void Backend::updateField(const QString &field, const QVariant &value) {
         refreshSelectedTools();
     if (field == "upscale" || field == "path" || field == "runner")
         refreshUpscaleProfile(m_selectedGid);
+}
+
+void Backend::selectLaunchTarget(const QString &path, const QString &runner) {
+    if (m_selectedGid.isEmpty() || !m_games.contains(m_selectedGid))
+        return;
+    const QString cleanPath = path.trimmed();
+    if (cleanPath.isEmpty())
+        return;
+    QJsonObject g = m_games.value(m_selectedGid).toObject();
+    g.insert("path", cleanPath);
+    if (runner == "proton" || runner == "rpgmaker" || runner == "native")
+        g.insert("runner", runner);
+    m_games.insert(m_selectedGid, g);
+    saveGamesStore();
+    emit gamesChanged();
+    emit selectionChanged();
+    refreshPreview();
+    refreshSelectedTools();
+    refreshUpscaleProfile(m_selectedGid);
 }
 
 void Backend::updateTranslateField(const QString &field, const QVariant &value) {
@@ -1093,6 +1150,7 @@ void Backend::resetAddDraft() {
         {"engine", ""},
         {"detail", ""},
         {"confidence", ""},
+        {"candidates", QVariantList{}},
         {"error", ""},
     };
     emit addDraftChanged();
@@ -1101,6 +1159,31 @@ void Backend::resetAddDraft() {
 void Backend::setAddDraftField(const QString &field, const QVariant &value) {
     m_addDraft.insert(field, value);
     m_addDraft.insert("error", "");
+    if (field == "runner") {
+        const QString newRunner = value.toString();
+        const QString curPath = m_addDraft.value("path").toString();
+        const QFileInfo fi(curPath);
+        if (newRunner == "rpgmaker" && fi.isFile()) {
+            m_addDraft.insert("path", fi.absolutePath());
+        } else if (newRunner == "proton" && fi.isDir()) {
+            const QVariantList cands = m_addDraft.value("candidates").toList();
+            for (const QVariant &cv : cands) {
+                const QVariantMap cm = cv.toMap();
+                if (cm.value("runner").toString() == "proton" && QFileInfo(cm.value("path").toString()).isFile()) {
+                    m_addDraft.insert("path", cm.value("path").toString());
+                    break;
+                }
+            }
+        }
+    }
+    emit addDraftChanged();
+}
+
+void Backend::selectAddCandidate(const QString &path, const QString &runner) {
+    m_addDraft.insert("path", path.trimmed());
+    if (runner == "proton" || runner == "rpgmaker" || runner == "native")
+        m_addDraft.insert("runner", runner);
+    m_addDraft.insert("error", "");
     emit addDraftChanged();
 }
 
@@ -1108,6 +1191,7 @@ void Backend::inspectAddPath(const QString &rawPath) {
     const QString path = rawPath.trimmed();
     m_addDraft.insert("path", path);
     m_addDraft.insert("error", "");
+    m_addDraft.insert("candidates", QVariantList{});
     if (path.isEmpty()) {
         emit addDraftChanged();
         return;
@@ -1132,6 +1216,7 @@ void Backend::inspectAddPath(const QString &rawPath) {
         m_addDraft.insert("engine", obj.value("engine").toString());
         m_addDraft.insert("detail", obj.value("detail").toString());
         m_addDraft.insert("confidence", obj.value("confidence").toString());
+        m_addDraft.insert("candidates", obj.value("candidates").toArray().toVariantList());
         emit addDraftChanged();
     });
 }
@@ -1214,6 +1299,11 @@ bool Backend::commitAddGame() {
     }
     if (runner == "rpgmaker" && !QFileInfo(path).isDir()) {
         m_addDraft.insert("error", tr("The RPG Maker runner needs the game folder, not a file."));
+        emit addDraftChanged();
+        return false;
+    }
+    if (runner == "proton" && QFileInfo(path).isDir()) {
+        m_addDraft.insert("error", tr("The Proton runner needs a .exe file, not a folder."));
         emit addDraftChanged();
         return false;
     }
