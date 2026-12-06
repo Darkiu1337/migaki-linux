@@ -84,7 +84,7 @@ if [ "$CMD" = "list" ]; then
 fi
 
 PREFIX="$(python3 -c "import json; print(json.load(open('$HOME/.config/migaki/config.json')).get('prefix', ''))" 2>/dev/null || true)"
-[ -n "$PREFIX" ] || PREFIX="$HOME/.local/share/migaki/prefixes/default"
+[ -n "$PREFIX" ] || PREFIX="${MIGAKI_RUNTIME_DIR:-$HERE/../runtime}/prefixes/default"
 [ -n "${PREFIX_OVERRIDE:-}" ] && PREFIX="$PREFIX_OVERRIDE"
 PROTON="$(python3 -c "import json; print(json.load(open('$HOME/.config/migaki/config.json')).get('proton', ''))" 2>/dev/null || true)"
 # Resolve a path or bare build name to an absolute dir; otherwise fall back to

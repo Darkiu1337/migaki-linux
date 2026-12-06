@@ -116,9 +116,9 @@ if [ -n "$PREFIX_FLAG" ]; then
 elif [ -n "$(ak_config_get prefix "")" ]; then
   PREFIX="$(ak_config_get prefix "")"
 elif [ "$PMODE" = "game" ]; then
-  PREFIX="$HOME/.local/share/migaki/prefixes/$GAMEID"
+  PREFIX="$MIGAKI_RUNTIME_DIR/prefixes/$GAMEID"
 elif [ "$PMODE" = "shared" ]; then
-  PREFIX="$HOME/.local/share/migaki/prefixes/default"
+  PREFIX="$MIGAKI_RUNTIME_DIR/prefixes/default"
 else
   ak_die "--prefix-mode needs shared or game"
 fi

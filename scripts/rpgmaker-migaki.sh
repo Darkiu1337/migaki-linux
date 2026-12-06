@@ -81,7 +81,7 @@ if [ -f "$GAMEPATH" ]; then
   GAMEPATH="$(dirname "$GAMEPATH")"
 fi
 [ -d "$GAMEPATH" ] || ak_die "game folder not found: $GAMEPATH"
-ak_need rpgmaker-linux
+RPG_BIN="$(ak_rpgmaker_bin)" || ak_die "rpgmaker-linux not found (run ./install.sh)"
 ak_mangohud_env "$FPS" "$HUD"
 
 # --- translation plumbing: injected page hook + native :6677 relay ----------
@@ -159,12 +159,12 @@ if [ "$ENGINE" != "rpgmaker-mv" ]; then
   fi
   ak_log "launching unfiltered via rpgmaker-linux..."
   if [ "$DRYRUN" = "1" ]; then
-    echo "rpgmaker-linux --gamepath '$GAMEPATH'"
+    echo "$RPG_BIN --gamepath '$GAMEPATH'"
     exit 0
   fi
   [ "${MIGAKI_DEBUG:-0}" = "1" ] && set -x
   # NOTE: no exec so future traps survive; nothing shared is modified on this path.
-  rpgmaker-linux --gamepath "$GAMEPATH"
+  "$RPG_BIN" --gamepath "$GAMEPATH"
   exit $?
 fi
 
@@ -218,7 +218,7 @@ case "${GPU:-auto}" in
 esac
 ak_vkbasalt_env "$VARIANT"
 
-CMD=(rpgmaker-linux)
+CMD=("$RPG_BIN")
 [ -n "$NWJSVER" ] && CMD+=(--nwjsversion "$NWJSVER")
 CMD+=(--gamepath "$GAMEPATH")
 

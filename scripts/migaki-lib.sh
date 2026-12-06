@@ -10,6 +10,7 @@ fi
 
 _MIGAKI_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGAKI_ROOT="$(cd "$_MIGAKI_LIB_DIR/.." && pwd)"
+MIGAKI_RUNTIME_DIR="$MIGAKI_ROOT/runtime"
 unset _MIGAKI_LIB_DIR
 
 # Desktop-launched sessions often omit ~/.local/bin from PATH; user tools
@@ -96,7 +97,8 @@ ak_proton_resolve() {
     printf '%s' "$p"
     return 0
   fi
-  for d in "$HOME/.local/share/Steam/compatibilitytools.d" \
+  for d in "$MIGAKI_RUNTIME_DIR/proton" \
+           "$HOME/.local/share/Steam/compatibilitytools.d" \
            "$HOME/.steam/steam/compatibilitytools.d" \
            "$HOME/.steam/root/compatibilitytools.d" \
            "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d" \
@@ -472,7 +474,13 @@ ak_vkbasalt_env() {
 # six stock extensions (Google Translate, ...) when SavedExtensions.txt is
 # missing, which stalls the sentence pipeline (docs/translate.md).
 ak_textractor_home() {
-  printf '%s' "${MIGAKI_TEXTTRACTOR_HOME:-$HOME/.local/share/migaki/textractor}"
+  if [ -n "${MIGAKI_TEXTTRACTOR_HOME:-}" ]; then
+    printf '%s' "$MIGAKI_TEXTTRACTOR_HOME"
+  elif [ -d "$MIGAKI_RUNTIME_DIR/textractor" ] || [ ! -d "$HOME/.local/share/migaki/textractor" ]; then
+    printf '%s' "$MIGAKI_RUNTIME_DIR/textractor"
+  else
+    printf '%s' "$HOME/.local/share/migaki/textractor"
+  fi
 }
 # Build dir for an architecture (x86 | x64). Unknown/empty defaults to x86
 # (the proven default used by the reference 32-bit titles).
@@ -546,7 +554,8 @@ ak_textractor_ensure() { # <prefix> [bridge] [arch]
 ak_wineserver_bin() { # [proton-dir]
   local p="$1" f
   [ -n "$p" ] && [ -x "$p/files/bin/wineserver" ] && { printf '%s' "$p/files/bin/wineserver"; return 0; }
-  for f in "$HOME"/.local/share/Steam/compatibilitytools.d/*/files/bin/wineserver \
+  for f in "$MIGAKI_RUNTIME_DIR"/proton/*/files/bin/wineserver \
+           "$HOME"/.local/share/Steam/compatibilitytools.d/*/files/bin/wineserver \
            "$HOME"/.steam/steam/compatibilitytools.d/*/files/bin/wineserver \
            "$HOME"/.local/share/umu/*/files/bin/wineserver; do
     [ -x "$f" ] && { printf '%s' "$f"; return 0; }
@@ -554,16 +563,31 @@ ak_wineserver_bin() { # [proton-dir]
   command -v wineserver 2>/dev/null
 }
 
-# Resolve the rpgmaker-linux wrapper's shared NW.js manifest (honors the
-# wrapper's custom-path file, then its default location).
+# Resolve the rpgmaker-linux wrapper script (in-repo runtime first, then PATH).
+ak_rpgmaker_bin() {
+  local local_bin="$MIGAKI_RUNTIME_DIR/rpgmaker-linux/nwjs/nwjs/packagefiles/nwjsstart-cicpoffs.sh"
+  if [ -x "$local_bin" ]; then
+    printf '%s' "$local_bin"
+    return 0
+  fi
+  command -v rpgmaker-linux 2>/dev/null
+}
+
+# Resolve the rpgmaker-linux wrapper's shared NW.js manifest (in-repo runtime
+# first, then custom-path file, then upstream default).
 ak_rpgmaker_template() {
+  local tpl="$MIGAKI_RUNTIME_DIR/rpgmaker-linux/nwjs/nwjs/packagefiles/package.json"
+  if [ -f "$tpl" ]; then
+    printf '%s' "$tpl"
+    return 0
+  fi
   local mainfd=""
   if [ -r "$HOME/.config/defrpgmakerlinuxpath.txt" ]; then
     mainfd="$(head -n 1 "$HOME/.config/defrpgmakerlinuxpath.txt")"
     mainfd="${mainfd%/}"
   fi
   [ -n "$mainfd" ] || mainfd="$HOME/desktopapps"
-  local tpl="$mainfd/nwjs/nwjs/packagefiles/package.json"
+  tpl="$mainfd/nwjs/nwjs/packagefiles/package.json"
   [ -f "$tpl" ] || ak_die "rpgmaker-linux manifest not found at $tpl (is rpgmaker-linux installed?)"
   printf '%s' "$tpl"
 }

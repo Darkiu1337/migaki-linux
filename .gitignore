@@ -24,6 +24,7 @@ HANDOFF.md
 
 # Native C++ Qt Quick GUI build directory
 gui/build/
+runtime/
 
 # VN-translate vendor binaries (fetched at install, never committed)
 translate/vendor/

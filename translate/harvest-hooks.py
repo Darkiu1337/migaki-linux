@@ -58,7 +58,8 @@ def main():
         except (OSError, ValueError):
             prefix = ""
     if not prefix:
-        prefix = os.path.expanduser("~/.local/share/migaki/prefixes/default")
+        repo_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        prefix = os.path.join(repo_root, "runtime", "prefixes", "default")
 
     # SavedHooks lives in the arch dir matching the game's bitness; fall back
     # to the other build so a stale record is still found.

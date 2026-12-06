@@ -308,6 +308,7 @@ def save_gpu_cache(gpus, fingerprint="", details=None):
 
 
 PROTON_DIRS = (
+    paths.PROTON_DIR,
     "~/.local/share/Steam/compatibilitytools.d",
     "~/.steam/steam/compatibilitytools.d",
     "~/.steam/root/compatibilitytools.d",

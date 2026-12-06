@@ -7,8 +7,8 @@
 # Options:
 #   --prefix DIR   install destination, required (binaries land in DIR/bin)
 #   --jobs N       parallel compile jobs (default: nproc)
-#   --source DIR   working checkout, reused between builds
-#                  (default: $HOME/gamescope-migaki-src)
+#   --source DIR   working checkout to reuse and keep after build
+#                  (default: temporary dir deleted automatically on exit)
 #   --clean        delete the build directory first (full rebuild)
 #   --help         this text
 #
@@ -29,7 +29,8 @@ SHADERS="$HERE/shaders"
 
 PREFIX=""
 JOBS="$(nproc 2>/dev/null || echo 4)"
-SOURCE="${HOME}/gamescope-migaki-src"
+SOURCE=""
+AUTO_SOURCE=""
 CLEAN=0
 XRES_LOCAL=0
 
@@ -53,6 +54,12 @@ done
 [ -n "$PREFIX" ] || { usage >&2; die "--prefix is required"; }
 case "$JOBS" in ''|*[!0-9]*) die "--jobs must be a number" ;; esac
 [ -f "$BASE_FILE" ] || die "missing $BASE_FILE"
+
+if [ -z "$SOURCE" ]; then
+  AUTO_SOURCE="$(mktemp -d "${TMPDIR:-/tmp}/migaki-gamescope-src.XXXXXX")"
+  SOURCE="$AUTO_SOURCE"
+  trap 'rm -rf "$AUTO_SOURCE"' EXIT
+fi
 
 read -r REPO PR_REF PINNED WLROOTS_PINNED < "$BASE_FILE" \
   || die "cannot parse $BASE_FILE (expected: <repo> <pr-ref> <commit> wlroots=<commit>)"

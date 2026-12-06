@@ -94,10 +94,11 @@ case "$FILTER" in
   *) die "unknown --filter '$FILTER' (cunny, cunny-4x12, cunny-4x16, cunny-4x24, cunny-8x32, anime4k, fsr, nis, linear, nearest, pixel)" ;;
 esac
 
-# The packaged build first, then the dev checkout used while developing it.
+# The in-repo runtime build first, then legacy ~/.local/lib/migaki, then dev checkout.
 GS="${MIGAKI_GAMESCOPE:-}"
 if [ -z "$GS" ]; then
-  for cand in "$HOME/.local/lib/migaki/gamescope/bin/gamescope" \
+  for cand in "$REPO/runtime/gamescope/bin/gamescope" \
+              "$HOME/.local/lib/migaki/gamescope/bin/gamescope" \
               "$HOME/gamescope-migaki/build/src/gamescope"; do
     if [ -x "$cand" ]; then GS="$cand"; break; fi
   done

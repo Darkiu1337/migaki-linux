@@ -283,7 +283,7 @@ Item {
                 Label { text: qsTr("2x Upscaler (gamescope)"); font.bold: true; font.pixelSize: theme.textSize; color: theme.foreground }
                 Label {
                     text: backend.gamescopeInstalled
-                          ? qsTr("Installed (~/.local/lib/migaki/gamescope)")
+                          ? qsTr("Installed (runtime/gamescope)")
                           : qsTr("Not installed — run ./install.sh to build gamescope + CuNNy")
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true

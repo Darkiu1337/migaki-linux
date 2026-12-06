@@ -791,7 +791,7 @@ ApplicationWindow {
                                                         wrapMode: Text.Wrap
                                                         color: theme.warning
                                                         font.pixelSize: theme.textSize - 2
-                                                        text: qsTr("Packaged gamescope not installed (~/.local/lib/migaki/gamescope). Run ./install.sh.")
+                                                        text: qsTr("Packaged gamescope not installed (runtime/gamescope). Run ./install.sh.")
                                                     }
                                                 }
 

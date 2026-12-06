@@ -213,20 +213,18 @@ if command -v umu-run >/dev/null 2>&1; then
 else
   bad "umu-run missing (proton runner will not work; see requirements.md)"
 fi
-_CDIR="$HOME/.local/share/Steam/compatibilitytools.d"
-if [ -d "$_CDIR" ]; then
-  _found=""
+_found=""
+for _CDIR in "$MIGAKI_RUNTIME_DIR/proton" "$HOME/.local/share/Steam/compatibilitytools.d"; do
+  [ -d "$_CDIR" ] || continue
   for _p in "$_CDIR"/*/; do
     [ -x "${_p}proton" ] || [ -x "${_p}proton.sh" ] || continue
     _found="${_found:+$_found | }$(basename "$_p")"
   done
-  if [ -n "$_found" ]; then
-    ok "installed Protons: $_found"
-  else
-    echo "note: no Proton builds in $_CDIR (umu auto-fetches UMU-Proton on first launch)"
-  fi
+done
+if [ -n "$_found" ]; then
+  ok "installed Protons: $_found"
 else
-  echo "note: no compatibilitytools.d yet (umu auto-fetches UMU-Proton on first launch)"
+  echo "note: no local Proton builds (umu auto-fetches UMU-Proton on first launch)"
 fi
 unset _CDIR _found _p
 # The configured Proton default must resolve to a real install: a bare display
@@ -255,11 +253,12 @@ else
   echo "note: no 32-bit vkBasalt (old WoW64 32-bit titles stay unfiltered)"
 fi
 unset _w
-if command -v rpgmaker-linux >/dev/null 2>&1; then
-  ok "rpgmaker-linux ($(rpgmaker-linux --version 2>/dev/null | head -n 1))"
+if _RPGBIN="$(ak_rpgmaker_bin)"; then
+  ok "rpgmaker-linux ($("$_RPGBIN" --version 2>/dev/null | head -n 1))"
 else
   echo "note: rpgmaker-linux missing (only the rpgmaker runner needs it)"
 fi
+unset _RPGBIN
 # Ren'Py's GL renderer dlopen()s libXmu.so.6; without it native Ren'Py titles
 # cannot present through GL (the log shows "Unknown renderer: gl").
 if ldconfig -p 2>/dev/null | grep -q 'libXmu\.so\.6'; then
@@ -293,7 +292,8 @@ fi
 
 # 6b. Packaged gamescope (CuNNy upscale filter). Informational: the filter is
 # opt-in per game, so a missing build is a note, never a failure.
-_GS="$HOME/.local/lib/migaki/gamescope"
+_GS="$MIGAKI_RUNTIME_DIR/gamescope"
+[ -x "$_GS/bin/gamescope" ] || _GS="$HOME/.local/lib/migaki/gamescope"
 if [ -x "$_GS/bin/gamescope" ]; then
   if "$_GS/bin/gamescope" --help 2>&1 | grep -q 'cunny =>'; then
     ok "gamescope (cunny upscaler) $([ -f "$_GS/VERSION" ] && cat "$_GS/VERSION")"
@@ -321,7 +321,7 @@ fi
 # set MUST be bridge-only: Textractor otherwise loads its six stock extensions
 # on a missing SavedExtensions.txt, stalling the pipeline (docs/translate.md).
 _TX="$(ak_config_get prefix "")"
-[ -n "$_TX" ] || _TX="$HOME/.local/share/migaki/prefixes/default"
+[ -n "$_TX" ] || _TX="$MIGAKI_RUNTIME_DIR/prefixes/default"
 _TANY=0
 for _ARCH in x86 x64; do
   _TD="$_TX/drive_c/Textractor/$_ARCH"

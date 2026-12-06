@@ -18,15 +18,26 @@ GPU_CACHE = os.path.join(CACHE_DIR, "gpus.json")
 URM_CACHE_DIR = os.path.join(CACHE_DIR, "urm")
 DOWNLOAD_CACHE_DIR = os.path.join(CACHE_DIR, "downloads")
 
-DATA_DIR = os.path.expanduser("~/.local/share/migaki")
-BACKUPS_DIR = os.path.join(DATA_DIR, "backups")
-DEFAULT_PREFIX = os.path.join(DATA_DIR, "prefixes", "default")
+RUNTIME_DIR = os.path.join(REPO_ROOT, "runtime")
+DATA_DIR = RUNTIME_DIR
+BACKUPS_DIR = os.path.join(RUNTIME_DIR, "backups")
+PREFIXES_DIR = os.path.join(RUNTIME_DIR, "prefixes")
+DEFAULT_PREFIX = os.path.join(PREFIXES_DIR, "default")
+PROTON_DIR = os.path.join(RUNTIME_DIR, "proton")
+RPGMAKER_DIR = os.path.join(RUNTIME_DIR, "rpgmaker-linux")
+TEXTRACTOR_DIR = os.path.join(RUNTIME_DIR, "textractor")
 
 # Per-game upscale profile (observed resolution + recommendation) and the
 # gamescope fork install built by gamescope/build.sh.
 UPSCALE_JSON = os.path.join(CONFIG_DIR, "upscale.json")
 UPSCALE_LOG_DIR = os.path.join(CACHE_DIR, "upscale")
-GAMESCOPE_DIR = os.path.expanduser("~/.local/lib/migaki/gamescope")
+_LEGACY_GAMESCOPE_DIR = os.path.expanduser("~/.local/lib/migaki/gamescope")
+GAMESCOPE_DIR = (
+    os.path.join(RUNTIME_DIR, "gamescope")
+    if os.path.exists(os.path.join(RUNTIME_DIR, "gamescope", "bin", "gamescope"))
+    or not os.path.exists(os.path.join(_LEGACY_GAMESCOPE_DIR, "bin", "gamescope"))
+    else _LEGACY_GAMESCOPE_DIR
+)
 GAMESCOPE_BIN = os.path.join(GAMESCOPE_DIR, "bin", "gamescope")
 
 RUNNERS = {

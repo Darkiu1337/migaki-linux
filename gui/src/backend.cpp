@@ -60,7 +60,8 @@ Backend::Backend(const QString &repoRoot, const QString &configDir, FilePicker *
     m_protons = QVariantList{
         QVariantMap{{"label", "umu-managed (UMU-Proton)"}, {"value", ""}, {"wow64", true}},
     };
-    m_gamescopeInstalled = QFileInfo(QDir::homePath() + "/.local/lib/migaki/gamescope/bin/gamescope").isExecutable();
+    m_gamescopeInstalled = QFileInfo(m_repoRoot + "/runtime/gamescope/bin/gamescope").isExecutable()
+                           || QFileInfo(QDir::homePath() + "/.local/lib/migaki/gamescope/bin/gamescope").isExecutable();
 
     m_toastTimer.setSingleShot(true);
     m_toastTimer.setInterval(4000);
@@ -1239,9 +1240,10 @@ void Backend::openPrefixFolder() {
     const QString mode = g.value("prefix_mode").toString("shared");
     QString prefix = m_settings.value("prefix").toString();
     if (prefix.isEmpty()) {
-        prefix = mode == "game"
-                     ? QDir::homePath() + "/.local/share/migaki/prefixes/" + m_selectedGid
-                     : QDir::homePath() + "/.local/share/migaki/prefixes/default";
+        const QString base = m_repoRoot.isEmpty()
+                                 ? QDir::homePath() + "/.local/share/migaki/prefixes"
+                                 : m_repoRoot + "/runtime/prefixes";
+        prefix = mode == "game" ? base + "/" + m_selectedGid : base + "/default";
     }
     QDir().mkpath(prefix);
     QDesktopServices::openUrl(QUrl::fromLocalFile(prefix));

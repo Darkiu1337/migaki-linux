@@ -20,6 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUNTIME_DIR="$ROOT/runtime"
 VENDOR_DIR_DEFAULT="$ROOT/translate/vendor"
 LOG_FILE="${MIGAKI_INSTALL_LOG:-$HOME/.cache/migaki/install.log}"
 
@@ -526,10 +527,10 @@ install__provision_textractor() {
   done
   if [ -z "$prefix" ]; then
     prefix="$(json_get_key "$HOME/.config/migaki/config.json" prefix "")"
-    [ -n "$prefix" ] || prefix="$HOME/.local/share/migaki/prefixes/default"
+    [ -n "$prefix" ] || prefix="$RUNTIME_DIR/prefixes/default"
   fi
 
-  local HOME_DIR="${MIGAKI_TEXTTRACTOR_HOME:-$HOME/.local/share/migaki/textractor}"
+  local HOME_DIR="${MIGAKI_TEXTTRACTOR_HOME:-$RUNTIME_DIR/textractor}"
   local CFG="$ROOT/translate/textractor-config"
   local ARCH SRC DST FIXED cand have_any=0
   for ARCH in x86 x64; do
@@ -615,20 +616,38 @@ WANT_UMU_RPM=""
 step_migrate() {
   [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ] && return 0
   local moved=0 pair old new
+  mkdir -p "$RUNTIME_DIR"
   for pair in \
     "$HOME/.config/anime4k:$HOME/.config/migaki" \
     "$HOME/.cache/anime4k:$HOME/.cache/migaki" \
-    "$HOME/.local/share/anime4k:$HOME/.local/share/migaki"; do
+    "$HOME/.local/lib/migaki/gamescope:$RUNTIME_DIR/gamescope" \
+    "$HOME/.local/share/migaki/textractor:$RUNTIME_DIR/textractor" \
+    "$HOME/.local/share/migaki/prefixes:$RUNTIME_DIR/prefixes" \
+    "$HOME/.local/share/anime4k/textractor:$RUNTIME_DIR/textractor" \
+    "$HOME/.local/share/anime4k/prefixes:$RUNTIME_DIR/prefixes"; do
     old="${pair%%:*}"; new="${pair#*:}"
     if [ -d "$old" ] && [ ! -e "$new" ]; then
+      mkdir -p "$(dirname "$new")"
       mv "$old" "$new" && moved=1
     fi
   done
+  if [ -d "$HOME/desktopapps/nwjs/nwjs/packagefiles" ] && [ ! -e "$RUNTIME_DIR/rpgmaker-linux/nwjs" ]; then
+    mkdir -p "$RUNTIME_DIR/rpgmaker-linux"
+    mv "$HOME/desktopapps/nwjs" "$RUNTIME_DIR/rpgmaker-linux/nwjs" && moved=1
+    local rbin="$RUNTIME_DIR/rpgmaker-linux/nwjs/nwjs/packagefiles/nwjsstart-cicpoffs.sh"
+    [ -f "$rbin" ] && sed -i "s|^default_dir=.*|default_dir=\"$RUNTIME_DIR/rpgmaker-linux\"|" "$rbin"
+    rmdir "$HOME/desktopapps" 2>/dev/null || true
+  fi
+  rmdir "$HOME/.local/lib/migaki" "$HOME/.local/share/migaki" 2>/dev/null || true
+  if [ -d "$HOME/gamescope-migaki-src" ] && [ -x "$RUNTIME_DIR/gamescope/bin/gamescope" ]; then
+    rm -rf "$HOME/gamescope-migaki-src"
+    ok "removed leftover ~/gamescope-migaki-src build tree"
+  fi
   local sdir="$HOME/.local/share/vkBasalt"
   if [ -f "$sdir/.anime4k-installed" ] && [ ! -f "$sdir/.migaki-installed" ]; then
     mv "$sdir/.anime4k-installed" "$sdir/.migaki-installed" && moved=1
   fi
-  [ "$moved" = "1" ] && ok "migrated legacy anime4k state to migaki"
+  [ "$moved" = "1" ] && ok "migrated runtime data into $RUNTIME_DIR"
   return 0
 }
 
@@ -839,7 +858,8 @@ step_runtime_deps() {
 
 gamescope_sha() { awk 'NR==1 { print $3 }' "$ROOT/gamescope/base.txt" 2>/dev/null; }
 gamescope_installed() {
-  local v="$HOME/.local/lib/migaki/gamescope/VERSION"
+  local v="$RUNTIME_DIR/gamescope/VERSION"
+  [ -f "$v" ] || v="$HOME/.local/lib/migaki/gamescope/VERSION"
   [ -f "$v" ] && [ "$(cat "$v" 2>/dev/null)" = "$(gamescope_sha)" ]
 }
 
@@ -966,18 +986,20 @@ step_vkbasalt_build() {
 step_gamescope() {
   step "Gamescope (CuNNy 2x upscaler)"
   if gamescope_installed; then
-    ok "gamescope $(cat "$HOME/.local/lib/migaki/gamescope/VERSION" 2>/dev/null | cut -c1-10) installed"
+    local vfile="$RUNTIME_DIR/gamescope/VERSION"
+    [ -f "$vfile" ] || vfile="$HOME/.local/lib/migaki/gamescope/VERSION"
+    ok "gamescope $(cat "$vfile" 2>/dev/null | cut -c1-10) installed ($RUNTIME_DIR/gamescope)"
     return 0
   fi
   [ "$CHECK_ONLY" = "1" ] && { note "gamescope not installed (optional 2x upscale)"; return 0; }
-  [ "$DRY_RUN" = "1" ] && { note "would build gamescope + CuNNy into ~/.local/lib/migaki/gamescope"; return 0; }
+  [ "$DRY_RUN" = "1" ] && { note "would build gamescope + CuNNy into $RUNTIME_DIR/gamescope (temp source auto-cleaned)"; return 0; }
 
   if ! confirm "Build gamescope with CuNNy 2x upscalers (~2 min compile)?"; then
     note "skipped gamescope (re-run install.sh anytime)"
     return 0
   fi
   if run_logged "Building gamescope + CuNNy filters" \
-    bash "$ROOT/gamescope/build.sh" --prefix "$HOME/.local/lib/migaki/gamescope"; then
+    bash "$ROOT/gamescope/build.sh" --prefix "$RUNTIME_DIR/gamescope"; then
     :
   else
     warn "gamescope build failed — games still launch with vkBasalt shaders"
@@ -1017,12 +1039,15 @@ install_cachyos_proton() {
 step_proton() {
   step "Proton (verified build)"
   local name="Proton-CachyOS Latest"
-  local dest="$HOME/.local/share/Steam/compatibilitytools.d/$name"
+  local dest="$RUNTIME_DIR/proton/$name"
+  local steam_dest="$HOME/.local/share/Steam/compatibilitytools.d/$name"
   if [ -x "$dest/proton" ]; then
-    ok "$name"
+    ok "$name ($dest)"
+  elif [ -x "$steam_dest/proton" ]; then
+    ok "$name ($steam_dest)"
   elif [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
     note "$name not installed (umu falls back to UMU-Proton)"
-  elif confirm "Install $name (~1 GB download)?"; then
+  elif confirm "Install $name into runtime/proton (~1 GB download)?"; then
     if run_logged "Downloading & extracting $name" install_cachyos_proton "$dest"; then
       json_set_key "$HOME/.config/migaki/config.json" proton "$dest" 1
     else
@@ -1035,23 +1060,31 @@ step_proton() {
 
 step_rpgmaker() {
   step "RPG Maker runner"
-  if command -v rpgmaker-linux >/dev/null 2>&1; then
+  local rpg_base="$RUNTIME_DIR/rpgmaker-linux"
+  local rpg_bin="$rpg_base/nwjs/nwjs/packagefiles/nwjsstart-cicpoffs.sh"
+  if [ -x "$rpg_bin" ]; then
+    ok "rpgmaker-linux ($("$rpg_bin" --version 2>/dev/null | head -n 1)) in runtime/rpgmaker-linux"
+  elif command -v rpgmaker-linux >/dev/null 2>&1; then
     ok "rpgmaker-linux ($(rpgmaker-linux --version 2>/dev/null | head -n 1))"
   elif [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
-    note "rpgmaker-linux not installed (optional)"
-  elif confirm "Install rpgmaker-linux (NW.js runtime for RPG Maker MV/MZ)?"; then
+    note "rpgmaker-linux not installed (optional; installs to $rpg_base)"
+  elif confirm "Install rpgmaker-linux into runtime/rpgmaker-linux (NW.js runtime for MV/MZ)?"; then
     local arch ver tarball rurl rdir
     arch="$(uname -m | sed -e 's/armv7l/armhf/g')"
     ver="${RPGMAKER_VERSION:-1.1.9}"
     tarball="rpgmakerlinux-${arch}-v${ver}.tar.gz"
     rurl="https://github.com/bakustarver/rpgmakermlinux-cicpoffs/releases/download/v${ver}/${tarball}"
     rdir="$(mktemp -d)"
-    if run_logged "Installing rpgmaker-linux v${ver}" bash -c "
+    if run_logged "Installing rpgmaker-linux v${ver} into runtime/rpgmaker-linux" bash -c "
       set -e
       curl -fL --retry 3 -o '$rdir/$tarball' '$rurl'
       tar -xf '$rdir/$tarball' -C '$rdir'
       sub=\$(find '$rdir' -maxdepth 1 -mindepth 1 -type d | head -n 1)
-      cd \"\$sub\" && ./install.sh
+      rm -rf '$rpg_base/nwjs'
+      mkdir -p '$rpg_base/nwjs'
+      cp -a \"\$sub\"/. '$rpg_base/nwjs/'
+      sed -i 's|^default_dir=.*|default_dir=\"$rpg_base\"|' '$rpg_bin'
+      chmod +x '$rpg_bin'
     "; then
       :
     else
@@ -1069,12 +1102,8 @@ step_shaders_and_config() {
     ok "10 Restore variants + 3 Clear presets in $ROOT/shaders"
     return 0
   fi
-  local dst="$HOME/.local/share/gamescope/reshade/Shaders" f
-  mkdir -p "$dst" "$HOME/.config/migaki"
-  for f in "$ROOT"/shaders/Anime4K_Restore_*.fx "$ROOT"/shaders/ClearColor.fx "$ROOT"/shaders/presets.json; do
-    [ -f "$f" ] && cp -f "$f" "$dst/"
-  done
-  ok "shaders deployed to $dst"
+  mkdir -p "$HOME/.config/migaki"
+  ok "shaders served in-place from $ROOT/shaders"
 
   if [ ! -f "$HOME/.config/migaki/config.json" ]; then
     echo '{"_note":"optional overrides: prefix, proton, layer_dir, shader_dir, wow64"}' > "$HOME/.config/migaki/config.json"
@@ -1185,6 +1214,10 @@ EOF2
     ln -sf "$ROOT/translate/textbox.py" "$HOME/.local/bin/vn-textbox"
     ln -sf "$ROOT/translate/vn_translate.py" "$HOME/.local/bin/vn-translate"
     ok "vn-launch, vn-textbox, vn-translate -> ~/.local/bin/"
+  fi
+  if [ -x "$RUNTIME_DIR/rpgmaker-linux/nwjs/nwjs/packagefiles/nwjsstart-cicpoffs.sh" ]; then
+    ln -sf "$RUNTIME_DIR/rpgmaker-linux/nwjs/nwjs/packagefiles/nwjsstart-cicpoffs.sh" "$HOME/.local/bin/rpgmaker-linux"
+    ok "rpgmaker-linux -> ~/.local/bin/"
   fi
 
   case ":$PATH:" in

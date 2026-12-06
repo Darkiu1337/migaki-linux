@@ -1,7 +1,8 @@
 # gamescope fork (CuNNy 2x upscale filters)
 
 This directory is the provenance record for the gamescope binary Migaki builds
-and installs into `~/.local/lib/migaki/gamescope`. Nothing here is vendored
+and installs into `runtime/gamescope` inside the Migaki directory (cleaning up
+its temporary source checkout automatically on exit). Nothing here is vendored
 code except the shader sources: `base.txt` pins an upstream commit, the patches
 are applied on top of it, and `build.sh` produces the binary.
 
