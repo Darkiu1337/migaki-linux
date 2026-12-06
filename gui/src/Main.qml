@@ -1310,7 +1310,35 @@ ApplicationWindow {
                                             anchors.rightMargin: 12
                                             anchors.topMargin: 8
                                             anchors.bottomMargin: 8
-                                            spacing: 8
+                                            spacing: 6
+
+                                            readonly property var fpsPresets: ["off", "vsync", "30", "60", "90", "120", "144"]
+                                            readonly property string curFps: win.curGame.fps || "off"
+                                            readonly property bool isCustomFps: fpsPresets.indexOf(curFps) === -1
+                                            property bool customFpsEditing: false
+
+                                            Connections {
+                                                target: backend
+                                                function onSelectedGidChanged() {
+                                                    perfRow.customFpsEditing = false
+                                                }
+                                            }
+
+                                            function commitCustomFps() {
+                                                const raw = customFpsField.text.trim()
+                                                const n = parseInt(raw, 10)
+                                                if (!isNaN(n) && n >= 1 && n <= 999 && String(n) === raw) {
+                                                    perfRow.customFpsEditing = false
+                                                    if (perfRow.curFps !== String(n))
+                                                        backend.updateField("fps", String(n))
+                                                } else if (perfRow.isCustomFps) {
+                                                    customFpsField.text = perfRow.curFps
+                                                    perfRow.customFpsEditing = false
+                                                } else {
+                                                    customFpsField.text = ""
+                                                    perfRow.customFpsEditing = false
+                                                }
+                                            }
 
                                             Label {
                                                 text: qsTr("FPS Cap")
@@ -1320,11 +1348,11 @@ ApplicationWindow {
                                             }
 
                                             Repeater {
-                                                model: ["off", "30", "60", "90", "120", "144"]
+                                                model: perfRow.fpsPresets
                                                 Rectangle {
                                                     required property string modelData
-                                                    readonly property bool sel: (win.curGame.fps || "off") === modelData
-                                                    implicitWidth: fpsLbl.implicitWidth + 14
+                                                    readonly property bool sel: !perfRow.customFpsEditing && perfRow.curFps === modelData
+                                                    implicitWidth: fpsLbl.implicitWidth + 12
                                                     implicitHeight: 24
                                                     radius: Math.min(3, theme.radius)
                                                     color: sel ? theme.accent : theme.background
@@ -1334,16 +1362,84 @@ ApplicationWindow {
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         cursorShape: Qt.PointingHandCursor
-                                                        onClicked: backend.updateField("fps", modelData)
+                                                        onClicked: {
+                                                            perfRow.customFpsEditing = false
+                                                            backend.updateField("fps", modelData)
+                                                        }
                                                     }
                                                     Label {
                                                         id: fpsLbl
                                                         anchors.centerIn: parent
-                                                        text: modelData === "off" ? qsTr("Off") : modelData
+                                                        text: modelData === "off"
+                                                              ? qsTr("Off")
+                                                              : (modelData === "vsync" ? qsTr("VSync") : modelData)
                                                         font.pixelSize: theme.textSize - 2
                                                         font.bold: sel
                                                         color: sel ? theme.accentForeground : theme.foreground
                                                     }
+                                                }
+                                            }
+
+                                            // Custom FPS pill + inline numeric field
+                                            Rectangle {
+                                                id: customFpsPill
+                                                readonly property bool sel: perfRow.isCustomFps || perfRow.customFpsEditing
+                                                implicitWidth: customFpsLbl.implicitWidth + 12
+                                                implicitHeight: 24
+                                                radius: Math.min(3, theme.radius)
+                                                color: sel ? theme.accent : theme.background
+                                                border.width: 1
+                                                border.color: sel ? theme.accent : theme.border
+                                                Behavior on color { ColorAnimation { duration: 60 } }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        perfRow.customFpsEditing = true
+                                                        if (perfRow.isCustomFps)
+                                                            customFpsField.text = perfRow.curFps
+                                                        Qt.callLater(function() {
+                                                            customFpsField.forceActiveFocus()
+                                                            customFpsField.selectAll()
+                                                        })
+                                                    }
+                                                }
+                                                Label {
+                                                    id: customFpsLbl
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Custom")
+                                                    font.pixelSize: theme.textSize - 2
+                                                    font.bold: customFpsPill.sel
+                                                    color: customFpsPill.sel ? theme.accentForeground : theme.foreground
+                                                }
+                                            }
+
+                                            TextField {
+                                                id: customFpsField
+                                                objectName: "customFpsField"
+                                                visible: perfRow.isCustomFps || perfRow.customFpsEditing
+                                                Layout.preferredWidth: 56
+                                                implicitHeight: 24
+                                                topInset: 0
+                                                bottomInset: 0
+                                                topPadding: 2
+                                                bottomPadding: 2
+                                                leftPadding: 6
+                                                rightPadding: 6
+                                                horizontalAlignment: TextInput.AlignHCenter
+                                                font.pixelSize: theme.textSize - 2
+                                                placeholderText: "FPS"
+                                                text: perfRow.isCustomFps ? perfRow.curFps : ""
+                                                validator: IntValidator { bottom: 1; top: 999 }
+                                                onAccepted: {
+                                                    perfRow.commitCustomFps()
+                                                    focus = false
+                                                }
+                                                onEditingFinished: perfRow.commitCustomFps()
+                                                Keys.onEscapePressed: {
+                                                    text = perfRow.isCustomFps ? perfRow.curFps : ""
+                                                    perfRow.customFpsEditing = false
+                                                    focus = false
                                                 }
                                             }
 

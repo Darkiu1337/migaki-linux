@@ -678,19 +678,23 @@ ak_template_restore() {
 }
 
 # MangoHud fps limit (+optional overlay) for runners without a DXVK cap.
-# FPS: number or off. HUD: 1 = show overlay, 0 = limit silently (no_display).
+# FPS: positive number, vsync, or off. HUD: 1 = show overlay, 0 = silent (no_display).
 ak_mangohud_env() {
   local fps="${1:-off}" hud="${2:-0}"
   if [ "$fps" = "off" ] && [ "$hud" = "0" ]; then
     return 0
   fi
   local cfg=""
-  if [ "$fps" != "off" ]; then
-    [[ "$fps" =~ ^[0-9]+$ ]] || ak_die "--fps needs a number or off"
+  if [ "$fps" = "vsync" ]; then
+    cfg="vsync=3,gl_vsync=1"
+    export __GL_SYNC_TO_VBLANK=1
+    export vblank_mode=3
+  elif [ "$fps" != "off" ]; then
+    [[ "$fps" =~ ^[1-9][0-9]*$ ]] || ak_die "--fps needs a positive number, vsync, or off"
     cfg="fps_limit=$fps"
   fi
   if [ "$hud" = "0" ]; then
-    cfg="${cfg:+,}no_display"
+    cfg="${cfg:+$cfg,}no_display"
   fi
   cfg="${cfg#,}"
   export MANGOHUD=1

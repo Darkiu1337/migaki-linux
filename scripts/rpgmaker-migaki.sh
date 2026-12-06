@@ -19,7 +19,7 @@
 #   --variant NAME                 Restore strength (S|M|L|Soft_S|Soft_M|Soft_L|VL|UL|Soft_VL|Soft_UL) or a
 #                                  Clear 3D preset (Clear|Clear_Vivid|Clear_AA)
 #   --gpu nvidia|amd|intel|auto  Vulkan device for game+filter (default: auto)
-#   --fps N|off          MangoHud frame cap (default: off)
+#   --fps N|vsync|off    MangoHud frame cap or VSync (default: off)
 #   --hud                show MangoHud overlay (fps readout)
 #   --nwjsversion VER    pass through to rpgmaker-linux (e.g. 0.115.0)
 #   --translate          live VN translation: inject the page hook (the NW.js

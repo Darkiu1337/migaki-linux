@@ -9,7 +9,7 @@
 # Options:
 #   --variant NAME                       Restore strength (S|M|L|Soft_S|Soft_M|Soft_L|VL|UL|Soft_VL|Soft_UL)
 #                                        or a Clear 3D preset (Clear|Clear_Vivid|Clear_AA)
-#   --fps N|off          DXVK frame cap (default: off)
+#   --fps N|vsync|off    DXVK frame cap or VSync (default: off)
 #   --prefix DIR         Wine prefix (default: shared project prefix, see --prefix-mode)
 #   --prefix-mode shared|game  shared ~/.local/share/migaki/prefixes/default
 #                        versus per-game prefixes/<gameid> (default: shared)
@@ -60,7 +60,7 @@ EXE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --variant) VARIANT="$(ak_variant "${2:?--variant needs a variant name}")"; shift 2 ;;
-    --fps) FPS="${2:?--fps needs a number or off}"; shift 2 ;;
+    --fps) FPS="${2:?--fps needs a positive number, vsync, or off}"; shift 2 ;;
     --hud) HUD=1; shift ;;
     --prefix) PREFIX_FLAG="$2"; shift 2 ;;
     --prefix-mode) PMODE="$2"; shift 2 ;;
@@ -197,13 +197,17 @@ unset _AK_DGPU
 if [ -n "$LANG_SET" ]; then
   ak_locale_env "$LANG_SET"
 fi
-if [ "$FPS" != "off" ]; then
-  [[ "$FPS" =~ ^[0-9]+$ ]] || ak_die "--fps needs a number or off"
+if [ "$FPS" = "vsync" ]; then
+  export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.syncInterval = 1; d3d9.presentInterval = 1}"
+  export __GL_SYNC_TO_VBLANK=1
+  export vblank_mode=3
+elif [ "$FPS" != "off" ]; then
+  [[ "$FPS" =~ ^[1-9][0-9]*$ ]] || ak_die "--fps needs a positive number, vsync, or off"
   export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.maxFrameRate = $FPS; d3d9.maxFrameRate = $FPS}"
 fi
 # Frame cap stays on DXVK here; MangoHud is overlay-only (--hud).
 if [ "$HUD" = "1" ]; then
-  ak_mangohud_env off 1
+  ak_mangohud_env "$([ "$FPS" = "vsync" ] && echo vsync || echo off)" 1
 fi
 ak_vkbasalt_env "$VARIANT"
 

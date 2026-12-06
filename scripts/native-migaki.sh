@@ -14,7 +14,7 @@
 #   --gl zink|auto       zink = force translation+filter (default);
 #                        auto = launch unfiltered if Zink misbehaves
 #   --gpu nvidia|amd|intel|auto  Vulkan device under Zink (default: auto)
-#   --fps N|off          MangoHud frame cap (default: off)
+#   --fps N|vsync|off    MangoHud frame cap or VSync (default: off)
 #   --hud                show MangoHud overlay (fps readout)
 #   --lang LOCALE        game locale, e.g. ja_JP.UTF-8 (empty = system default)
 #   --dry-run            print the resolved launch command and exit
