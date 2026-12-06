@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import pickle
 import shutil
+import struct
 import sys
 import tempfile
+import types
 import unittest
 import zipfile
 import zlib
@@ -20,6 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import tools_renpy as renpy_tools
 from core import tools_rpgmaker as rpg_tools
+from core import tools_rpgmaker_decrypt as rpg_decrypt
+from core import tools_unren as unren_tools
 
 
 class TempDirTestCase(unittest.TestCase):
@@ -373,6 +377,50 @@ class RpgMakerTests(TempDirTestCase):
         self.assertTrue(after["package_fixed"])
         self.assertTrue(after["plugins"]["hide_textbox"]["active"])
 
+    def test_live_editor_plugin_source_and_lifecycle(self) -> None:
+        root, js = self.make_mz_game("live-ed")
+        source = rpg_tools.PLUGINS["live_editor"].source
+        for token in (
+            "ws://127.0.0.1:6678",
+            "win_battle",
+            "lose_battle",
+            "edit_enemy",
+            "lock_switch",
+            "lock_variable",
+            "toggle_all_self_switches",
+            "run_common_event",
+            "toggle_actor_skill",
+            "add_party_actor",
+            "open_scene",
+            "fix_freeze",
+            "eval_js",
+            "holdToSpeedUp",
+            "infiniteItems",
+            "unlockChoices",
+            "gain_item",
+            "teleport",
+            "set_lang",
+            "pt-BR",
+            "Vencer Batalha",
+            "Atravessar Paredes",
+            "F7",
+        ):
+            self.assertIn(token, source)
+
+        on = rpg_tools.toggle_plugin(
+            root, "live_editor", True, state_path=self.state_path, backup_dir=self.backup_dir
+        )
+        self.assertTrue(on["ok"])
+        self.assertTrue(on["active"])
+        self.assertTrue((js / "plugins" / "Migaki_LiveEditor.js").is_file())
+
+        off = rpg_tools.toggle_plugin(
+            root, "live_editor", False, state_path=self.state_path, backup_dir=self.backup_dir
+        )
+        self.assertTrue(off["ok"])
+        self.assertFalse(off["active"])
+        self.assertFalse((js / "plugins" / "Migaki_LiveEditor.js").exists())
+
 
 # ---------------------------------------------------------------------------
 # Ren'Py
@@ -680,6 +728,237 @@ class RenpyHighLevelTests(TempDirTestCase):
         json.dumps(result)
         self.assertFalse(result["ok"])
         self.assertFalse(result["active"])
+
+
+class UnRenTests(TempDirTestCase):
+    def _build_rpa3(self, files: dict[str, bytes], key: int = 0x12345678) -> bytes:
+        header_len = len(b"RPA-3.0 ") + 16 + 1 + 8 + 1
+        cursor = header_len
+        blobs: list[bytes] = []
+        index: dict[str, list[tuple[int, int, bytes]]] = {}
+        for name, payload in files.items():
+            index[name] = [(cursor ^ key, len(payload) ^ key, b"")]
+            blobs.append(payload)
+            cursor += len(payload)
+        compressed_index = zlib.compress(pickle.dumps(index, protocol=2))
+        header = b"RPA-3.0 %016x %08x\n" % (cursor, key)
+        return header + b"".join(blobs) + compressed_index
+
+    def _build_rpa2(self, files: dict[str, bytes]) -> bytes:
+        header_len = len(b"RPA-2.0 ") + 16 + 1
+        cursor = header_len
+        blobs: list[bytes] = []
+        index: dict[str, list[tuple[int, int]]] = {}
+        for name, payload in files.items():
+            index[name] = [(cursor, len(payload))]
+            blobs.append(payload)
+            cursor += len(payload)
+        compressed_index = zlib.compress(pickle.dumps(index, protocol=2))
+        header = b"RPA-2.0 %016x\n" % cursor
+        return header + b"".join(blobs) + compressed_index
+
+    def _build_synthetic_rpyc(self, text: str) -> bytes:
+        orig_renpy = sys.modules.get("renpy")
+        orig_ast = sys.modules.get("renpy.ast")
+        try:
+            mod = types.ModuleType("renpy.ast")
+
+            class Say:
+                pass
+
+            Say.__module__ = "renpy.ast"
+            Say.__qualname__ = "Say"
+            mod.Say = Say
+            sys.modules["renpy"] = types.ModuleType("renpy")
+            sys.modules["renpy.ast"] = mod
+
+            node = Say()
+            node.__dict__.update(
+                {
+                    "filename": "script.rpy",
+                    "linenumber": 2,
+                    "who": "e",
+                    "who_fast": True,
+                    "what": text,
+                    "with_": None,
+                    "interact": True,
+                    "attributes": None,
+                    "arguments": None,
+                    "temporary_attributes": None,
+                    "identifier": None,
+                    "explicit_identifier": False,
+                }
+            )
+            slot1 = zlib.compress(pickle.dumps(({"version": 5003000}, [node]), protocol=2))
+            header = b"RENPY RPC2" + struct.pack("<III", 1, 10 + 24, len(slot1)) + struct.pack("<III", 0, 0, 0)
+            return header + slot1
+        finally:
+            if orig_renpy is not None:
+                sys.modules["renpy"] = orig_renpy
+            else:
+                sys.modules.pop("renpy", None)
+            if orig_ast is not None:
+                sys.modules["renpy.ast"] = orig_ast
+            else:
+                sys.modules.pop("renpy.ast", None)
+
+    def test_extract_rpa2_rpa3_skips_urm_and_blocks_traversal(self) -> None:
+        root, game = self.make_renpy_game("unren-rpa")
+        self.write_bytes(
+            game / "scripts.rpa",
+            self._build_rpa3(
+                {
+                    "sub/hello.rpy": b'e "hello"\n',
+                    "../escape.txt": b"nope",
+                },
+                key=0x42424242,
+            ),
+        )
+        self.write_bytes(
+            game / "legacy.rpa",
+            self._build_rpa2({"images/bg.txt": b"bgdata"}),
+        )
+        # URM archive must never be unpacked by UnRenPy
+        self.write_bytes(
+            game / renpy_tools.URM_FILENAME,
+            self._build_rpa3({"urm_secret.rpy": b"# urm"}),
+        )
+
+        st = unren_tools.status(root, state_path=self.state_path)
+        self.assertTrue(st["supported"])
+        self.assertEqual(st["rpa_count"], 2)
+
+        res = unren_tools.extract_all_rpas(root)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["extracted"], 2)
+        self.assertEqual((game / "sub" / "hello.rpy").read_bytes(), b'e "hello"\n')
+        self.assertEqual((game / "images" / "bg.txt").read_bytes(), b"bgdata")
+        self.assertFalse((root / "escape.txt").exists())
+        self.assertFalse((game / "urm_secret.rpy").exists())
+
+        # Second pass skips existing files unless overwrite=True
+        res2 = unren_tools.extract_all_rpas(root, overwrite=False)
+        self.assertEqual(res2["extracted"], 0)
+        self.assertEqual(res2["skipped"], 2)
+
+    def test_decompile_rpyc_with_bundled_unrpyc(self) -> None:
+        root, game = self.make_renpy_game("unren-rpyc")
+        self.write_bytes(game / "story.rpyc", self._build_synthetic_rpyc("Migaki UnRenPy works!"))
+
+        res = unren_tools.decompile_rpyc_files(root)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["decompiled"], 1)
+        self.assertEqual(res["failed"], 0)
+        rpy = game / "story.rpy"
+        self.assertTrue(rpy.is_file())
+        self.assertIn('e "Migaki UnRenPy works!"', rpy.read_text(encoding="utf-8"))
+
+        # Second pass skips existing .rpy
+        res2 = unren_tools.decompile_rpyc_files(root, overwrite=False)
+        self.assertEqual(res2["decompiled"], 0)
+        self.assertEqual(res2["skipped"], 1)
+
+    def test_tweaks_toggle_and_full_action(self) -> None:
+        root, game = self.make_renpy_game("unren-tweaks")
+        for key, spec in unren_tools.TWEAKS.items():
+            on = unren_tools.toggle_tweak(root, key, True, state_path=self.state_path)
+            self.assertTrue(on["ok"], on)
+            self.assertTrue(on["active"])
+            self.assertTrue((game / spec.filename).is_file())
+            self.write(game / f"{spec.stem}.rpyc", "compiled")
+            self.write(game / f"{spec.stem}.rpyb", "bytecode")
+
+        st = unren_tools.status(root, state_path=self.state_path)
+        json.dumps(st)
+        self.assertEqual(st["active_tweak_count"], 4)
+
+        off_all = unren_tools.run_action(root, "tweaks_off", state_path=self.state_path)
+        self.assertTrue(off_all["ok"])
+        for spec in unren_tools.TWEAKS.values():
+            self.assertFalse((game / spec.filename).exists())
+            self.assertFalse((game / f"{spec.stem}.rpyc").exists())
+            self.assertFalse((game / f"{spec.stem}.rpyb").exists())
+
+        full = unren_tools.run_action(root, "full", state_path=self.state_path)
+        json.dumps(full)
+        self.assertTrue(full["ok"])
+        self.assertEqual(unren_tools.status(root, state_path=self.state_path)["active_tweak_count"], 4)
+
+
+class RpgMakerDecrypterTests(TempDirTestCase):
+    def test_scan_and_decrypt_mv_by_folder_preserving_structure(self) -> None:
+        root, _js = self.make_mv_game("mv-dec")
+        key = "0123456789abcdef0123456789abcdef"
+        self.write(root / "www" / "data" / "System.json", json.dumps({"encryptionKey": key}))
+
+        png1 = rpg_decrypt.PNG_HEADER + b"picture-1-body-bytes"
+        png2 = rpg_decrypt.PNG_HEADER + b"nested-picture-2-body"
+        png3 = rpg_decrypt.PNG_HEADER + b"face-body-bytes"
+        ogg1 = b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02audio-payload"
+
+        self.write_bytes(root / "www" / "img" / "pictures" / "cg01.rpgmvp", rpg_decrypt.encrypt_bytes(png1, key))
+        self.write_bytes(root / "www" / "img" / "pictures" / "sub" / "cg02.rpgmvp", rpg_decrypt.encrypt_bytes(png2, key))
+        self.write_bytes(root / "www" / "img" / "faces" / "hero.rpgmvp", rpg_decrypt.encrypt_bytes(png3, key))
+        self.write_bytes(root / "www" / "audio" / "bgm" / "town.rpgmvo", rpg_decrypt.encrypt_bytes(ogg1, key))
+
+        info = rpg_decrypt.scan_game(root)
+        json.dumps(info)
+        self.assertTrue(info["supported"])
+        self.assertEqual(info["engine_variant"], "MV")
+        self.assertEqual(info["encryption_key"], key)
+        self.assertEqual(info["key_source"], "system_json")
+        self.assertEqual(info["image_count"], 3)
+        self.assertEqual(info["audio_count"], 1)
+        folder_paths = [f["path"] for f in info["folders"]]
+        self.assertEqual(folder_paths, ["img/faces", "img/pictures", "img/pictures/sub", "audio/bgm"])
+
+        # Decrypt only pictures + nested pictures subfolder
+        res = rpg_decrypt.decrypt_folders(root, folders=["img/pictures", "img/pictures/sub"])
+        json.dumps(res)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["decrypted"], 2)
+        self.assertEqual(res["failed"], 0)
+
+        out = root / "migaki_decrypted"
+        self.assertEqual((out / "img" / "pictures" / "cg01.png").read_bytes(), png1)
+        self.assertEqual((out / "img" / "pictures" / "sub" / "cg02.png").read_bytes(), png2)
+        self.assertFalse((out / "img" / "faces" / "hero.png").exists())
+        self.assertFalse((out / "audio" / "bgm" / "town.ogg").exists())
+
+        # Second pass skips existing files unless overwrite=True
+        res2 = rpg_decrypt.decrypt_folders(root, folders=["img/pictures"])
+        self.assertEqual(res2["decrypted"], 0)
+        self.assertEqual(res2["skipped"], 1)
+
+    def test_mz_recovers_key_from_png_and_supports_keyless_restore(self) -> None:
+        root, _js = self.make_mz_game("mz-dec")
+        key = "deadbeefcafebabe1122334455667788"
+        png = rpg_decrypt.PNG_HEADER + b"mz-boss-sprite-data"
+        ogg = b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\xaa\xbbmusic-bytes"
+
+        # No System.json at all — key must be recovered mathematically from the PNG
+        self.write_bytes(root / "img" / "enemies" / "boss.png_", rpg_decrypt.encrypt_bytes(png, key))
+        self.write_bytes(root / "audio" / "bgm" / "theme.ogg_", rpg_decrypt.encrypt_bytes(ogg, key))
+
+        info = rpg_decrypt.scan_game(root)
+        self.assertEqual(info["engine_variant"], "MZ")
+        self.assertEqual(info["encryption_key"], key)
+        self.assertEqual(info["key_source"], "png_recovered")
+
+        res = rpg_decrypt.decrypt_folders(root, output_subdir="extracted_assets")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["decrypted"], 2)
+        self.assertEqual((root / "extracted_assets" / "img" / "enemies" / "boss.png").read_bytes(), png)
+        self.assertEqual((root / "extracted_assets" / "audio" / "bgm" / "theme.ogg").read_bytes(), ogg)
+
+        # Direct keyless PNG header restoration works too
+        restored = rpg_decrypt.decrypt_bytes(rpg_decrypt.encrypt_bytes(png, key), ".png_", hex_key="")
+        self.assertEqual(restored, png)
+
+    def test_sanitize_output_subdir_blocks_traversal(self) -> None:
+        safe = rpg_decrypt.sanitize_output_subdir("../../outside/dir")
+        self.assertNotIn("..", safe)
+        self.assertNotIn("/", safe)
 
 
 if __name__ == "__main__":

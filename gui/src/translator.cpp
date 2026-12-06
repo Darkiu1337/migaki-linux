@@ -28,6 +28,14 @@ QString Translator::language() const {
     return m_language;
 }
 
+void Translator::setLanguage(const QString &code) {
+    const QString cleaned = code.trimmed();
+    if (cleaned == m_overrideLanguage && !cleaned.isEmpty())
+        return;
+    m_overrideLanguage = cleaned;
+    reload();
+}
+
 bool Translator::isEmpty() const {
     QReadLocker locker(&m_lock);
     return m_strings.isEmpty();
@@ -118,7 +126,7 @@ void Translator::reload() {
     if (QFileInfo::exists(m_languageFile))
         m_watcher.addPath(m_languageFile);
 
-    const QString language = readLanguage(m_languageFile);
+    const QString language = m_overrideLanguage.isEmpty() ? readLanguage(m_languageFile) : m_overrideLanguage;
     if (language == this->language())
         return;
 

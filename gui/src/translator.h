@@ -19,6 +19,7 @@ public:
     ~Translator() override;
 
     QString language() const;
+    Q_INVOKABLE void setLanguage(const QString &code);
     bool isEmpty() const override;
     QString translate(const char *context, const char *sourceText, const char *disambiguation = nullptr,
                       int n = -1) const override;
@@ -35,6 +36,7 @@ private:
 
     QString m_languageFile;
     QString m_catalogDirectory;
+    QString m_overrideLanguage;
     struct Entry {
         QJsonValue value;
         QString language;

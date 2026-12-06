@@ -56,8 +56,11 @@ int main(int argc, char *argv[]) {
     Theme theme;
     PortalFilePicker picker;
     Backend backend({}, {}, &picker);
+    backend.setTranslator(&translator);
     if (demoMode)
         backend.loadDemoData();
+    else
+        backend.startLiveEditorServer();
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

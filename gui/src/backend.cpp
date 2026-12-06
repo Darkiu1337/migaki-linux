@@ -1,5 +1,7 @@
 #include "backend.h"
 #include "filepicker.h"
+#include "rpgeditorserver.h"
+#include "translator.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -43,7 +45,7 @@ QString runnerBadge(const QString &runner) {
     if (runner == "rpgmaker")
         return "RPG Maker";
     if (runner == "native")
-        return "Native";
+        return QCoreApplication::translate("Backend", "Native");
     return "Proton";
 }
 
@@ -67,9 +69,15 @@ Backend::Backend(const QString &repoRoot, const QString &configDir, FilePicker *
     m_toastTimer.setInterval(4000);
     connect(&m_toastTimer, &QTimer::timeout, this, &Backend::dismissToast);
 
+    m_rpgEditor = new RpgEditorServer(this);
+    connect(m_rpgEditor, &RpgEditorServer::toastRequested, this, &Backend::showToast);
+
     loadCatalogDefaults();
     resetAddDraft();
     loadStores();
+    const QString savedLang = m_settings.value("language").toString().trimmed();
+    m_language = (savedLang == "pt-BR" || savedLang == "pt") ? QString("pt-BR") : QString("en");
+    m_rpgEditor->setLanguage(m_language);
 
     // Pick first game automatically so the detail pane opens populated.
     const auto list = games();
@@ -119,6 +127,46 @@ QString Backend::slugify(const QString &name) {
     while (s.endsWith('-'))
         s.chop(1);
     return s.isEmpty() ? QString("game") : s;
+}
+
+QObject *Backend::rpgEditor() const { return m_rpgEditor; }
+
+void Backend::setTranslator(Translator *translator) {
+    m_translator = translator;
+    if (!m_translator)
+        return;
+    m_translator->setLanguage(m_language);
+    if (!running())
+        setStatus(tr("Idle"));
+    emit languageChanged();
+    emit gamesChanged();
+    emit selectionChanged();
+    emit catalogChanged();
+    emit systemChanged();
+}
+
+void Backend::setLanguage(const QString &lang) {
+    const QString norm = (lang == "pt-BR" || lang == "pt") ? QString("pt-BR") : QString("en");
+    m_language = norm;
+    m_settings.insert("language", norm);
+    saveConfigStore();
+    if (m_translator)
+        m_translator->setLanguage(norm);
+    if (m_rpgEditor)
+        m_rpgEditor->setLanguage(norm);
+    if (!running())
+        setStatus(tr("Idle"));
+    emit settingsChanged();
+    emit languageChanged();
+    emit gamesChanged();
+    emit selectionChanged();
+    emit catalogChanged();
+    emit systemChanged();
+    showToast(tr("Language updated."));
+}
+
+bool Backend::startLiveEditorServer(quint16 port) {
+    return m_rpgEditor ? m_rpgEditor->start(port) : false;
 }
 
 QString Backend::gamesJsonPath() const {
@@ -394,6 +442,20 @@ void Backend::selectGame(const QString &gid) {
                             {"categories", QStringList{"box_opacity", "font_size"}},
                         }},
                     }},
+                    {"unren", QVariantMap{
+                        {"supported", true},
+                        {"game_dir", "/home/demo/Games/SakuraSky/game"},
+                        {"rpa_count", 2},
+                        {"rpyc_count", 18},
+                        {"rpy_count", 4},
+                        {"active_tweak_count", 1},
+                        {"tweaks", QVariantMap{
+                            {"unren_dev", QVariantMap{{"active", true}, {"filename", "unren-dev.rpy"}}},
+                            {"unren_quick", QVariantMap{{"active", false}, {"filename", "unren-quick.rpy"}}},
+                            {"unren_skip", QVariantMap{{"active", false}, {"filename", "unren-skip.rpy"}}},
+                            {"unren_rollback", QVariantMap{{"active", false}, {"filename", "unren-rollback.rpy"}}},
+                        }},
+                    }},
                 }},
             };
         } else if (gid == "village-chronicle-mv") {
@@ -413,6 +475,27 @@ void Backend::selectGame(const QString &gid) {
                         {"hide_textbox", QVariantMap{{"active", true}, {"name", "Migaki_HideTextbox"}}},
                         {"no_alt_skip", QVariantMap{{"active", true}, {"name", "Migaki_NoAltSkip"}}},
                         {"save_slots_100", QVariantMap{{"active", false}, {"name", "Migaki_SaveSlots100"}}},
+                        {"live_editor", QVariantMap{{"active", true}, {"name", "Migaki_LiveEditor"}}},
+                    }},
+                    {"decrypter", QVariantMap{
+                        {"supported", true},
+                        {"engine_variant", "MV"},
+                        {"game_root", "/home/demo/Games/VillageChronicle"},
+                        {"output_subdir", "migaki_decrypted"},
+                        {"output_dir", "/home/demo/Games/VillageChronicle/migaki_decrypted"},
+                        {"output_exists", false},
+                        {"encryption_key", "d41d8cd98f00b204e9800998ecf8427e"},
+                        {"key_source", "system_json"},
+                        {"image_count", 84},
+                        {"audio_count", 16},
+                        {"total_count", 100},
+                        {"folders", QVariantList{
+                            QVariantMap{{"path", "img/pictures"}, {"category", "img"}, {"image_count", 42}, {"audio_count", 0}, {"total_count", 42}},
+                            QVariantMap{{"path", "img/faces"}, {"category", "img"}, {"image_count", 18}, {"audio_count", 0}, {"total_count", 18}},
+                            QVariantMap{{"path", "img/characters"}, {"category", "img"}, {"image_count", 14}, {"audio_count", 0}, {"total_count", 14}},
+                            QVariantMap{{"path", "img/enemies"}, {"category", "img"}, {"image_count", 10}, {"audio_count", 0}, {"total_count", 10}},
+                            QVariantMap{{"path", "audio/bgm"}, {"category", "audio"}, {"image_count", 0}, {"audio_count", 16}, {"total_count", 16}},
+                        }},
                     }},
                 }},
                 {"renpy", QVariantMap{{"supported", false}}},
@@ -710,7 +793,23 @@ void Backend::toggleTool(const QString &toolKey, bool enabled) {
     if (m_selectedGid.isEmpty() || !m_games.contains(m_selectedGid))
         return;
     if (m_demoMode) {
-        if (toolKey.startsWith("renpy_")) {
+        if (toolKey.startsWith("unren_")) {
+            QVariantMap rp = m_selectedTools.value("renpy").toMap();
+            QVariantMap unren = rp.value("unren").toMap();
+            QVariantMap tweaks = unren.value("tweaks").toMap();
+            QVariantMap entry = tweaks.value(toolKey).toMap();
+            entry.insert("active", enabled);
+            tweaks.insert(toolKey, entry);
+            int activeCount = 0;
+            for (auto it = tweaks.begin(); it != tweaks.end(); ++it) {
+                if (it.value().toMap().value("active").toBool())
+                    ++activeCount;
+            }
+            unren.insert("tweaks", tweaks);
+            unren.insert("active_tweak_count", activeCount);
+            rp.insert("unren", unren);
+            m_selectedTools.insert("renpy", rp);
+        } else if (toolKey.startsWith("renpy_")) {
             QVariantMap rp = m_selectedTools.value("renpy").toMap();
             const QString sub = toolKey == "renpy_urm" ? "urm" : "textbox";
             QVariantMap entry = rp.value(sub).toMap();
@@ -750,6 +849,175 @@ void Backend::toggleTool(const QString &toolKey, bool enabled) {
                     if (gid == m_selectedGid)
                         refreshSelectedTools();
                 });
+}
+
+void Backend::clearUnrenLog() {
+    m_unrenLog.clear();
+    emit unrenChanged();
+}
+
+void Backend::runUnrenAction(const QString &action, bool overwrite, bool tryHarder) {
+    if (m_selectedGid.isEmpty() || !m_games.contains(m_selectedGid))
+        return;
+    if (m_unrenBusy)
+        return;
+    if (m_demoMode) {
+        const QString stamp = QDateTime::currentDateTime().toString("HH:mm:ss");
+        m_unrenLog.append(QString("[%1] UnRenPy (%2): OK (demo)\n").arg(stamp, action));
+        if (action == "tweaks_on" || action == "tweaks_off" || action == "full") {
+            const bool val = (action != "tweaks_off");
+            QVariantMap rp = m_selectedTools.value("renpy").toMap();
+            QVariantMap unren = rp.value("unren").toMap();
+            QVariantMap tweaks = unren.value("tweaks").toMap();
+            for (const char *k : {"unren_dev", "unren_quick", "unren_skip", "unren_rollback"}) {
+                const QString key = QString::fromLatin1(k);
+                QVariantMap e = tweaks.value(key).toMap();
+                e.insert("active", val);
+                tweaks.insert(key, e);
+            }
+            unren.insert("tweaks", tweaks);
+            unren.insert("active_tweak_count", val ? 4 : 0);
+            rp.insert("unren", unren);
+            m_selectedTools.insert("renpy", rp);
+            emit toolsChanged();
+        }
+        emit unrenChanged();
+        showToast(tr("UnRenPy action finished."));
+        return;
+    }
+
+    const QString gid = m_selectedGid;
+    const QString path = m_games.value(gid).toObject().value("path").toString();
+    m_unrenBusy = true;
+    const QString stamp = QDateTime::currentDateTime().toString("HH:mm:ss");
+    m_unrenLog.append(QString("[%1] Running UnRenPy: %2…\n").arg(stamp, action));
+    emit unrenChanged();
+
+    QStringList args{"unren-action", "--gid", gid, "--path", path, "--action", action};
+    if (overwrite)
+        args.append("--overwrite");
+    if (tryHarder)
+        args.append("--try-harder");
+
+    auto locker = std::make_shared<QEventLoopLocker>();
+    runCoreJson(args, [this, gid, locker](const QJsonObject &obj, bool ok, const QString &err) {
+        m_unrenBusy = false;
+        const QString msg = obj.value("message").toString();
+        for (const auto &v : obj.value("logs").toArray()) {
+            const QString line = v.toString().trimmed();
+            if (!line.isEmpty())
+                m_unrenLog.append("  " + line + "\n");
+        }
+        if (!msg.isEmpty())
+            m_unrenLog.append("=> " + msg + "\n\n");
+        else if (!ok && !err.isEmpty())
+            m_unrenLog.append("ERROR: " + err + "\n\n");
+        emit unrenChanged();
+
+        const bool good = ok && obj.value("ok").toBool();
+        showToast(msg.isEmpty() ? (good ? tr("UnRenPy action finished.") : err) : msg, !good);
+        if (gid == m_selectedGid)
+            refreshSelectedTools();
+    });
+}
+
+void Backend::clearDecryptLog() {
+    m_decryptLog.clear();
+    emit decryptChanged();
+}
+
+void Backend::runRpgmakerDecrypt(const QStringList &folders, bool imagesOnly,
+                                 const QString &outputSubdir, bool overwrite,
+                                 bool ignoreFakeHeader, const QString &customKey) {
+    if (m_selectedGid.isEmpty() || !m_games.contains(m_selectedGid))
+        return;
+    if (m_decryptBusy)
+        return;
+    const QString safeOut = outputSubdir.trimmed().isEmpty() ? QString("migaki_decrypted") : outputSubdir.trimmed();
+    if (m_demoMode) {
+        const QString stamp = QDateTime::currentDateTime().toString("HH:mm:ss");
+        const QString scope = folders.isEmpty() ? QString("all") : folders.join(", ");
+        m_decryptLog.append(QString("[%1] Decrypted (%2) -> %3/ (demo)\n").arg(stamp, scope, safeOut));
+        QVariantMap rpg = m_selectedTools.value("rpgmaker").toMap();
+        QVariantMap dec = rpg.value("decrypter").toMap();
+        dec.insert("output_exists", true);
+        dec.insert("output_subdir", safeOut);
+        rpg.insert("decrypter", dec);
+        m_selectedTools.insert("rpgmaker", rpg);
+        emit toolsChanged();
+        emit decryptChanged();
+        showToast(tr("Assets decrypted."));
+        return;
+    }
+
+    const QString gid = m_selectedGid;
+    const QString path = m_games.value(gid).toObject().value("path").toString();
+    m_decryptBusy = true;
+    const QString stamp = QDateTime::currentDateTime().toString("HH:mm:ss");
+    m_decryptLog.append(QString("[%1] Decrypting RPG Maker assets -> %2/…\n").arg(stamp, safeOut));
+    emit decryptChanged();
+
+    QStringList args{"rpgmaker-decrypt", "--gid", gid, "--path", path, "--output-dir", safeOut};
+    for (const QString &f : folders) {
+        if (!f.trimmed().isEmpty()) {
+            args.append("--folder");
+            args.append(f.trimmed());
+        }
+    }
+    if (imagesOnly)
+        args.append("--images-only");
+    if (overwrite)
+        args.append("--overwrite");
+    if (ignoreFakeHeader)
+        args.append("--ignore-header");
+    if (!customKey.trimmed().isEmpty()) {
+        args.append("--key");
+        args.append(customKey.trimmed());
+    }
+
+    auto locker = std::make_shared<QEventLoopLocker>();
+    runCoreJson(args, [this, gid, locker](const QJsonObject &obj, bool ok, const QString &err) {
+        m_decryptBusy = false;
+        const QString msg = obj.value("message").toString();
+        for (const auto &v : obj.value("logs").toArray()) {
+            const QString line = v.toString().trimmed();
+            if (!line.isEmpty())
+                m_decryptLog.append("  " + line + "\n");
+        }
+        if (!msg.isEmpty())
+            m_decryptLog.append("=> " + msg + "\n\n");
+        else if (!ok && !err.isEmpty())
+            m_decryptLog.append("ERROR: " + err + "\n\n");
+        emit decryptChanged();
+
+        const bool good = ok && obj.value("ok").toBool();
+        showToast(msg.isEmpty() ? (good ? tr("Assets decrypted.") : err) : msg, !good);
+        if (gid == m_selectedGid)
+            refreshSelectedTools();
+    });
+}
+
+void Backend::openDecryptedFolder(const QString &outputSubdir) {
+    if (m_selectedGid.isEmpty())
+        return;
+    const QVariantMap rpg = m_selectedTools.value("rpgmaker").toMap();
+    const QVariantMap dec = rpg.value("decrypter").toMap();
+    QString root = dec.value("game_root").toString();
+    if (root.isEmpty()) {
+        const QString p = m_games.value(m_selectedGid).toObject().value("path").toString();
+        const QFileInfo fi(p);
+        root = fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath();
+    }
+    QString sub = outputSubdir.trimmed();
+    if (sub.isEmpty())
+        sub = dec.value("output_subdir", "migaki_decrypted").toString();
+    sub.replace("\\", "/");
+    sub.remove("..");
+    const QString target = QDir(root).filePath(sub);
+    if (QDir(target).exists())
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+    else if (!root.isEmpty() && QDir(root).exists())
+        QDesktopServices::openUrl(QUrl::fromLocalFile(root));
 }
 
 void Backend::fixRpgmakerPackage() {
@@ -1508,10 +1776,33 @@ void Backend::loadDemoData() {
                 {"hide_textbox", QVariantMap{{"active", true}, {"name", "Migaki_HideTextbox"}}},
                 {"no_alt_skip", QVariantMap{{"active", true}, {"name", "Migaki_NoAltSkip"}}},
                 {"save_slots_100", QVariantMap{{"active", false}, {"name", "Migaki_SaveSlots100"}}},
+                {"live_editor", QVariantMap{{"active", true}, {"name", "Migaki_LiveEditor"}}},
+            }},
+            {"decrypter", QVariantMap{
+                {"supported", true},
+                {"engine_variant", "MV"},
+                {"game_root", "/home/demo/Games/VillageChronicle"},
+                {"output_subdir", "migaki_decrypted"},
+                {"output_dir", "/home/demo/Games/VillageChronicle/migaki_decrypted"},
+                {"output_exists", false},
+                {"encryption_key", "d41d8cd98f00b204e9800998ecf8427e"},
+                {"key_source", "system_json"},
+                {"image_count", 84},
+                {"audio_count", 16},
+                {"total_count", 100},
+                {"folders", QVariantList{
+                    QVariantMap{{"path", "img/pictures"}, {"category", "img"}, {"image_count", 42}, {"audio_count", 0}, {"total_count", 42}},
+                    QVariantMap{{"path", "img/faces"}, {"category", "img"}, {"image_count", 18}, {"audio_count", 0}, {"total_count", 18}},
+                    QVariantMap{{"path", "img/characters"}, {"category", "img"}, {"image_count", 14}, {"audio_count", 0}, {"total_count", 14}},
+                    QVariantMap{{"path", "img/enemies"}, {"category", "img"}, {"image_count", 10}, {"audio_count", 0}, {"total_count", 10}},
+                    QVariantMap{{"path", "audio/bgm"}, {"category", "audio"}, {"image_count", 0}, {"audio_count", 16}, {"total_count", 16}},
+                }},
             }},
         }},
         {"renpy", QVariantMap{{"supported", false}}},
     };
+    if (m_rpgEditor)
+        m_rpgEditor->loadDemoState();
     emit gamesChanged();
     emit systemChanged();
     emit selectionChanged();

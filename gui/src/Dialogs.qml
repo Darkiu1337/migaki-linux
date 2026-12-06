@@ -12,7 +12,8 @@ Item {
     readonly property bool anyOpen: addDialog.opened || settingsDialog.opened
                                     || doctorDialog.opened || threadDialog.opened
                                     || helpDialog.opened || promptDialog.opened
-                                    || deleteDialog.opened
+                                    || deleteDialog.opened || unrenDialog.opened
+                                    || rpgLiveEditorDialog.opened || rpgDecrypterDialog.opened
 
     function openAdd() { backend.resetAddDraft(); addDialog.open() }
     function openSettings() { settingsDialog.open() }
@@ -20,6 +21,9 @@ Item {
     function openThreads() { threadDialog.open(); backend.startThreadPicker() }
     function toggleHelp() { helpDialog.opened ? helpDialog.close() : helpDialog.open() }
     function openDeleteConfirm() { deleteDialog.open() }
+    function openUnren() { unrenDialog.open() }
+    function openLiveEditor() { rpgLiveEditorDialog.open() }
+    function openDecrypter() { rpgDecrypterDialog.open() }
 
     Connections {
         target: backend
@@ -252,6 +256,36 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Label {
+                    text: qsTr("Language")
+                    font.bold: true
+                    font.pixelSize: theme.textSize
+                    color: theme.foreground
+                }
+                ComboBox {
+                    objectName: "languageCombo"
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    font.pixelSize: theme.textSize
+                    Material.roundedScale: theme.radius
+                    model: [
+                        { value: "en", label: "English" },
+                        { value: "pt-BR", label: "Português (Brasil)" }
+                    ]
+                    textRole: "label"
+                    currentIndex: backend.language === "pt-BR" ? 1 : 0
+                    onActivated: function(idx) {
+                        const vals = ["en", "pt-BR"]
+                        backend.setLanguage(vals[idx])
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Label {
                     text: qsTr("Default Proton Build")
                     font.bold: true
                     font.pixelSize: theme.textSize
@@ -266,6 +300,22 @@ Item {
                     Material.roundedScale: theme.radius
                     model: backend.protons
                     textRole: "label"
+                    displayText: {
+                        void translator.language
+                        const cur = currentText || ""
+                        return cur === "umu-managed (UMU-Proton)" ? qsTr("umu-managed (UMU-Proton)") : cur
+                    }
+                    delegate: ItemDelegate {
+                        required property var modelData
+                        width: parent ? parent.width : 400
+                        implicitHeight: 30
+                        font.pixelSize: theme.textSize
+                        text: {
+                            void translator.language
+                            const lbl = modelData.label || ""
+                            return lbl === "umu-managed (UMU-Proton)" ? qsTr("umu-managed (UMU-Proton)") : lbl
+                        }
+                    }
                     currentIndex: {
                         const cur = (backend.settings && backend.settings.proton) ? backend.settings.proton : ""
                         for (let i = 0; i < backend.protons.length; ++i) {
@@ -757,5 +807,20 @@ Item {
                 }
             }
         }
+    }
+
+    UnRenDialog {
+        id: unrenDialog
+        rightToLeft: dialogs.rightToLeft
+    }
+
+    RpgLiveEditorDialog {
+        id: rpgLiveEditorDialog
+        rightToLeft: dialogs.rightToLeft
+    }
+
+    RpgDecrypterDialog {
+        id: rpgDecrypterDialog
+        rightToLeft: dialogs.rightToLeft
     }
 }

@@ -12,6 +12,8 @@
 #include <memory>
 
 class FilePicker;
+class RpgEditorServer;
+class Translator;
 
 // Owns Migaki's library store, runner orchestration, per-runner AniShade tools,
 // live process logs, and system probes. All heavy/external work runs off the
@@ -24,12 +26,18 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap selectedGame READ selectedGame NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedTools READ selectedTools NOTIFY toolsChanged)
     Q_PROPERTY(bool toolsBusy READ toolsBusy NOTIFY toolsChanged)
+    Q_PROPERTY(bool unrenBusy READ unrenBusy NOTIFY unrenChanged)
+    Q_PROPERTY(QString unrenLog READ unrenLog NOTIFY unrenChanged)
+    Q_PROPERTY(bool decryptBusy READ decryptBusy NOTIFY decryptChanged)
+    Q_PROPERTY(QString decryptLog READ decryptLog NOTIFY decryptChanged)
+    Q_PROPERTY(QObject *rpgEditor READ rpgEditor CONSTANT)
     Q_PROPERTY(QVariantList variants READ variants NOTIFY catalogChanged)
     Q_PROPERTY(QVariantList upscaleFilters READ upscaleFilters NOTIFY catalogChanged)
     Q_PROPERTY(QStringList gpus READ gpus NOTIFY systemChanged)
     Q_PROPERTY(QStringList locales READ locales CONSTANT)
     Q_PROPERTY(QVariantList protons READ protons NOTIFY systemChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(QString language READ language NOTIFY languageChanged)
     Q_PROPERTY(bool gamescopeInstalled READ gamescopeInstalled NOTIFY systemChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(QString runningGid READ runningGid NOTIFY runningChanged)
@@ -65,12 +73,20 @@ public:
     QVariantMap selectedGame() const;
     QVariantMap selectedTools() const { return m_selectedTools; }
     bool toolsBusy() const { return m_toolsBusy; }
+    bool unrenBusy() const { return m_unrenBusy; }
+    QString unrenLog() const { return m_unrenLog; }
+    bool decryptBusy() const { return m_decryptBusy; }
+    QString decryptLog() const { return m_decryptLog; }
+    QObject *rpgEditor() const;
+    bool startLiveEditorServer(quint16 port = 6678);
     QVariantList variants() const { return m_variants; }
     QVariantList upscaleFilters() const { return m_upscaleFilters; }
     QStringList gpus() const { return m_gpus; }
     QStringList locales() const;
     QVariantList protons() const { return m_protons; }
     QVariantMap settings() const { return m_settings; }
+    QString language() const { return m_language; }
+    void setTranslator(Translator *translator);
     bool gamescopeInstalled() const { return m_gamescopeInstalled; }
     bool running() const { return m_gameProc != nullptr; }
     QString runningGid() const { return m_runningGid; }
@@ -102,6 +118,13 @@ public:
     Q_INVOKABLE void updateUpscaleRender(const QString &render);
 
     Q_INVOKABLE void toggleTool(const QString &toolKey, bool enabled);
+    Q_INVOKABLE void runUnrenAction(const QString &action, bool overwrite = false, bool tryHarder = false);
+    Q_INVOKABLE void clearUnrenLog();
+    Q_INVOKABLE void runRpgmakerDecrypt(const QStringList &folders, bool imagesOnly,
+                                        const QString &outputSubdir, bool overwrite,
+                                        bool ignoreFakeHeader, const QString &customKey);
+    Q_INVOKABLE void clearDecryptLog();
+    Q_INVOKABLE void openDecryptedFolder(const QString &outputSubdir = "migaki_decrypted");
     Q_INVOKABLE void fixRpgmakerPackage();
     Q_INVOKABLE void refreshSelectedTools();
     Q_INVOKABLE void redetectSelected();
@@ -126,6 +149,7 @@ public:
 
     Q_INVOKABLE void refreshGpus();
     Q_INVOKABLE void saveSetting(const QString &key, const QVariant &value);
+    Q_INVOKABLE void setLanguage(const QString &lang);
     Q_INVOKABLE void runDoctor(bool liveTest = false);
     Q_INVOKABLE void startThreadPicker();
     Q_INVOKABLE void stopThreadPicker();
@@ -145,9 +169,12 @@ signals:
     void gamesChanged();
     void selectionChanged();
     void toolsChanged();
+    void unrenChanged();
+    void decryptChanged();
     void catalogChanged();
     void systemChanged();
     void settingsChanged();
+    void languageChanged();
     void runningChanged();
     void bridgeChanged();
     void statusChanged();
@@ -201,6 +228,13 @@ private:
     QString m_selectedGid;
     QVariantMap m_selectedTools;
     bool m_toolsBusy = false;
+    bool m_unrenBusy = false;
+    QString m_unrenLog;
+    bool m_decryptBusy = false;
+    QString m_decryptLog;
+    RpgEditorServer *m_rpgEditor = nullptr;
+    Translator *m_translator = nullptr;
+    QString m_language = "en";
 
     QVariantList m_variants;
     QVariantList m_upscaleFilters;

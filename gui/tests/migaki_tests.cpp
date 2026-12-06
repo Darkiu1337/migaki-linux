@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -9,11 +10,13 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "backend.h"
 #include "filepicker.h"
+#include "rpgeditorserver.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -81,6 +84,14 @@ private slots:
         QCOMPARE(tr.translate("", "Runner Tools"), QString("Ferramentas"));
         QCOMPARE(tr.translate("", "%Ln GPU(s) detected", nullptr, 1), QString("%Ln GPU detectada"));
         QCOMPARE(tr.translate("", "%Ln GPU(s) detected", nullptr, 3), QString("%Ln GPUs detectadas"));
+
+        // Explicit in-app language override takes precedence and switches live.
+        tr.setLanguage("en");
+        QCOMPARE(tr.language(), QString("en"));
+        QCOMPARE(tr.translate("", "Play"), QString("Play"));
+        tr.setLanguage("pt-BR");
+        QCOMPARE(tr.language(), QString("pt-BR"));
+        QCOMPARE(tr.translate("", "Language"), QString("Idioma"));
     }
 
     void catalogsMatchEnJson() {
@@ -92,16 +103,19 @@ private slots:
         };
         const QJsonObject en = load(":/i18n/en.json");
         const QJsonObject ptBr = load(":/i18n/pt-BR.json");
+        const QJsonObject pt = load(":/i18n/pt.json");
         QVERIFY(!en.isEmpty());
-        for (auto it = en.begin(); it != en.end(); ++it) {
-            QVERIFY2(ptBr.contains(it.key()), qPrintable("Missing in pt-BR.json: " + it.key()));
-            if (it.value().isObject()) {
-                QVERIFY(ptBr.value(it.key()).isObject());
-                QVERIFY(ptBr.value(it.key()).toObject().contains("other"));
+        for (const QJsonObject &cat : {ptBr, pt}) {
+            for (auto it = en.begin(); it != en.end(); ++it) {
+                QVERIFY2(cat.contains(it.key()), qPrintable("Missing key: " + it.key()));
+                if (it.value().isObject()) {
+                    QVERIFY(cat.value(it.key()).isObject());
+                    QVERIFY(cat.value(it.key()).toObject().contains("other"));
+                }
             }
-        }
-        for (auto it = ptBr.begin(); it != ptBr.end(); ++it) {
-            QVERIFY2(en.contains(it.key()), qPrintable("Extra key in pt-BR.json: " + it.key()));
+            for (auto it = cat.begin(); it != cat.end(); ++it) {
+                QVERIFY2(en.contains(it.key()), qPrintable("Extra key: " + it.key()));
+            }
         }
     }
 
@@ -118,6 +132,9 @@ private slots:
         FakeFilePicker picker;
         Backend backend("", cfg.path(), &picker);
         QCOMPARE(backend.totalGameCount(), 0);
+        QCOMPARE(backend.language(), QString("en"));
+        backend.setLanguage("pt-BR");
+        QCOMPARE(backend.language(), QString("pt-BR"));
 
         backend.resetAddDraft();
         backend.setAddDraftField("name", "Test Visual Novel");
@@ -137,6 +154,7 @@ private slots:
         // Verify persisted atomically to disk.
         Backend reloaded("", cfg.path(), &picker);
         QCOMPARE(reloaded.totalGameCount(), 1);
+        QCOMPARE(reloaded.language(), QString("pt-BR"));
         QCOMPARE(reloaded.selectedGame().value("variant").toString(), QString("Soft_L"));
 
         reloaded.removeSelectedGame();
@@ -174,6 +192,91 @@ private slots:
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(win != nullptr);
         QCOMPARE(backend.totalGameCount(), 3);
+    }
+
+    void rpgEditorWebSocketHandshakeAndSnapshot() {
+        RpgEditorServer server;
+        QVERIFY(server.start(0));
+        QVERIFY(server.listening());
+        QVERIFY(server.port() > 0);
+
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(server.port()));
+        QVERIFY(client.waitForConnected(2000));
+
+        const QByteArray key = "dGhlIHNhbXBsZSBub25jZQ==";
+        client.write(
+            "GET / HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: " + key + "\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n");
+        client.flush();
+
+        QTRY_VERIFY_WITH_TIMEOUT(server.connected(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(client.bytesAvailable() > 0, 2000);
+        const QByteArray upgradeResp = client.readAll();
+        QVERIFY(upgradeResp.contains("101 Switching Protocols"));
+        QVERIFY(upgradeResp.contains(RpgEditorServer::computeAcceptKey(key)));
+
+        // Drain any initial set_lang sync frame sent right after handshake.
+        QTest::qWait(30);
+        client.readAll();
+
+        // Live language push over WebSocket.
+        server.setLanguage("pt-BR");
+        QTRY_VERIFY_WITH_TIMEOUT(client.bytesAvailable() > 0, 2000);
+        const QByteArray langFrame = client.readAll();
+        QVERIFY(langFrame.contains("set_lang"));
+        QVERIFY(langFrame.contains("pt-BR"));
+
+        // Helper to build a RFC 6455 masked client text frame.
+        auto makeMasked = [](const QByteArray &payload) {
+            QByteArray frame;
+            frame.append(static_cast<char>(0x81));
+            const quint64 len = static_cast<quint64>(payload.size());
+            if (len < 126) {
+                frame.append(static_cast<char>(0x80 | len));
+            } else {
+                frame.append(static_cast<char>(0x80 | 126));
+                frame.append(static_cast<char>((len >> 8) & 0xFF));
+                frame.append(static_cast<char>(len & 0xFF));
+            }
+            const unsigned char mask[4] = {0x37, 0xFA, 0x21, 0x3D};
+            frame.append(reinterpret_cast<const char *>(mask), 4);
+            for (qsizetype i = 0; i < payload.size(); ++i)
+                frame.append(static_cast<char>(static_cast<unsigned char>(payload[i]) ^ mask[i & 3]));
+            return frame;
+        };
+
+        const QByteArray snap = R"({"type":"snapshot","ready":true,"engine":"MZ","gameTitle":"Hero Quest","inBattle":true,"gold":777,"mapId":4,"mapName":"Castle","playerX":5,"playerY":8,"party":[],"enemies":[],"cheats":{"godMode":true,"gameSpeed":2}})";
+        client.write(makeMasked(snap));
+        client.flush();
+
+        QTRY_COMPARE_WITH_TIMEOUT(server.gold(), 777, 2000);
+        QCOMPARE(server.gameTitle(), QString("Hero Quest"));
+        QCOMPARE(server.engine(), QString("MZ"));
+        QCOMPARE(server.inBattle(), true);
+        QCOMPARE(server.mapId(), 4);
+        QCOMPARE(server.cheats().value("godMode").toBool(), true);
+
+        server.sendAction("win_battle");
+        QTRY_VERIFY_WITH_TIMEOUT(client.bytesAvailable() > 0, 2000);
+        const QByteArray serverFrame = client.readAll();
+        QVERIFY(serverFrame.size() > 2);
+        QCOMPARE(static_cast<unsigned char>(serverFrame[0]), static_cast<unsigned char>(0x81));
+        QVERIFY(serverFrame.contains("win_battle"));
+
+        // Verify common events catalog & JS eval result frames.
+        const QByteArray ceMsg = R"({"type":"catalog","kind":"common_events","data":[{"id":3,"name":"Gallery","trigger":0}]})";
+        client.write(makeMasked(ceMsg));
+        const QByteArray evalMsg = R"({"type":"eval_result","ok":true,"code":"1+1","output":"2"})";
+        client.write(makeMasked(evalMsg));
+        client.flush();
+
+        QTRY_COMPARE_WITH_TIMEOUT(server.commonEvents().size(), 1, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(server.evalLog().contains("> 1+1\n2"), 2000);
     }
 };
 

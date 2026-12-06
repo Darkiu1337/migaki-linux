@@ -87,7 +87,10 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             Label {
-                text: card.resolution
+                text: {
+                    void translator.language
+                    return card.resolution === "Native 3D" ? qsTr("Native 3D") : card.resolution
+                }
                 font.pixelSize: theme.textSize - 2
                 color: theme.muted
             }

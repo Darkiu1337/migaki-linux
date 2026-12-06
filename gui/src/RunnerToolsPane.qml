@@ -11,10 +11,16 @@ ColumnLayout {
     required property var game
     required property var tools
 
+    signal openUnrenRequested()
+    signal openLiveEditorRequested()
+    signal openDecrypterRequested()
+
     spacing: 10
 
     readonly property var rpg: (tools && tools.rpgmaker) ? tools.rpgmaker : ({})
+    readonly property var rpgDec: (rpg && rpg.decrypter) ? rpg.decrypter : ({})
     readonly property var renpy: (tools && tools.renpy) ? tools.renpy : ({})
+    readonly property var unren: (renpy && renpy.unren) ? renpy.unren : ({})
     readonly property bool rpgSupported: Boolean(rpg.supported)
     readonly property bool renpySupported: Boolean(renpy.supported)
     readonly property string runner: (game && game.runner) ? game.runner : "proton"
@@ -182,6 +188,122 @@ ColumnLayout {
                         enabled: !backend.toolsBusy
                         checked: Boolean(root.rpg.plugins && root.rpg.plugins.save_slots_100 && root.rpg.plugins.save_slots_100.active)
                         onToggled: function(val) { backend.toggleTool("save_slots_100", val) }
+                    }
+                }
+            }
+
+            // Live Editor & Trainer (MTool-style)
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: liveEdRow.implicitHeight + 12
+                radius: Math.min(4, theme.radius)
+                color: theme.background
+                border.width: 1
+                border.color: (backend.rpgEditor && backend.rpgEditor.connected) ? theme.success : theme.border
+
+                RowLayout {
+                    id: liveEdRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        RowLayout {
+                            spacing: 6
+                            Label {
+                                text: qsTr("Live Editor & Trainer (F7)")
+                                font.bold: true
+                                font.pixelSize: theme.textSize - 1
+                                color: theme.foreground
+                            }
+                            Label {
+                                visible: Boolean(backend.rpgEditor && backend.rpgEditor.connected)
+                                text: qsTr("● Connected")
+                                font.bold: true
+                                font.pixelSize: Math.max(10, theme.textSize - 3)
+                                color: theme.success
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Real-time battle win, god mode, inventory, stats, gold, switches, variables, and teleport (MV & MZ).")
+                            wrapMode: Text.Wrap
+                            font.pixelSize: theme.textSize - 2
+                            color: theme.muted
+                        }
+                    }
+
+                    AppButton {
+                        primary: Boolean(backend.rpgEditor && backend.rpgEditor.connected)
+                        text: qsTr("Open Editor…")
+                        onClicked: root.openLiveEditorRequested()
+                    }
+
+                    AppSwitch {
+                        enabled: !backend.toolsBusy
+                        checked: Boolean(root.rpg.plugins && root.rpg.plugins.live_editor && root.rpg.plugins.live_editor.active)
+                        onToggled: function(val) { backend.toggleTool("live_editor", val) }
+                    }
+                }
+            }
+
+            // Asset Decrypter (Images & Audio)
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: decRow.implicitHeight + 12
+                radius: Math.min(4, theme.radius)
+                color: theme.background
+                border.width: 1
+                border.color: theme.border
+
+                RowLayout {
+                    id: decRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        RowLayout {
+                            spacing: 6
+                            Label {
+                                text: qsTr("Asset Decrypter (Images & Audio)")
+                                font.bold: true
+                                font.pixelSize: theme.textSize - 1
+                                color: theme.foreground
+                            }
+                            Label {
+                                visible: Boolean(root.rpgDec && root.rpgDec.supported)
+                                text: (root.rpgDec.total_count || 0) > 0
+                                      ? qsTr("%1 image(s) · %2 folder(s)")
+                                            .arg(root.rpgDec.image_count || 0)
+                                            .arg((root.rpgDec.folders || []).length)
+                                      : qsTr("No encrypted assets")
+                                font.pixelSize: Math.max(10, theme.textSize - 3)
+                                color: (root.rpgDec.total_count || 0) > 0 ? theme.accent : theme.muted
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Decrypt .rpgmvp / .png_ images and audio by folder into a subfolder inside the game directory, preserving folder structure.")
+                            wrapMode: Text.Wrap
+                            font.pixelSize: theme.textSize - 2
+                            color: theme.muted
+                        }
+                    }
+
+                    AppButton {
+                        text: qsTr("Open Decrypter…")
+                        onClicked: root.openDecrypterRequested()
                     }
                 }
             }
@@ -387,11 +509,74 @@ ColumnLayout {
                             font.pixelSize: theme.textSize - 2
                             color: theme.warning
                             text: {
+                                void translator.language
                                 const ex = (root.renpy.textbox && root.renpy.textbox.existing_settings) ? root.renpy.textbox.existing_settings : {}
-                                const cats = ex.categories || []
+                                const cats = (ex.categories || []).map(function(c) {
+                                    if (c === "box_opacity") return qsTr("textbox opacity")
+                                    if (c === "font") return qsTr("font family")
+                                    if (c === "font_size") return qsTr("font size")
+                                    if (c === "text_outline") return qsTr("text outline/shadow")
+                                    if (c === "text_color") return qsTr("text color")
+                                    return c
+                                })
                                 return qsTr("Built-in textbox settings detected (%1). Editor starts as Game Default.").arg(cats.join(", "))
                             }
                         }
+                    }
+                }
+            }
+
+            // UnRenPy (Extractor, Decompiler & Tweaks)
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: unrenRow.implicitHeight + 12
+                radius: Math.min(4, theme.radius)
+                color: theme.background
+                border.width: 1
+                border.color: theme.border
+
+                RowLayout {
+                    id: unrenRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        RowLayout {
+                            spacing: 6
+                            Label {
+                                text: qsTr("UnRenPy (Extract & Tweaks)")
+                                font.bold: true
+                                font.pixelSize: theme.textSize - 1
+                                color: theme.foreground
+                            }
+                            Label {
+                                visible: Boolean(root.unren && root.unren.supported)
+                                text: qsTr("%1 .rpa · %2 .rpyc · %3/4 tweaks")
+                                          .arg(root.unren.rpa_count || 0)
+                                          .arg(root.unren.rpyc_count || 0)
+                                          .arg(root.unren.active_tweak_count || 0)
+                                font.pixelSize: Math.max(10, theme.textSize - 3)
+                                color: theme.muted
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Extract .rpa archives, decompile .rpyc scripts, and toggle dev console, quick save, skip, and rollback.")
+                            wrapMode: Text.Wrap
+                            font.pixelSize: theme.textSize - 2
+                            color: theme.muted
+                        }
+                    }
+
+                    AppButton {
+                        text: qsTr("Open UnRenPy…")
+                        onClicked: root.openUnrenRequested()
                     }
                 }
             }
@@ -415,8 +600,8 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: [
                         { value: "auto", label: qsTr("Auto (ANGLE2 / DXVK)") },
-                        { value: "angle2", label: "ANGLE2 (Direct3D -> DXVK)" },
-                        { value: "gl2", label: "GL2 (OpenGL)" }
+                        { value: "angle2", label: qsTr("ANGLE2 (Direct3D -> DXVK)") },
+                        { value: "gl2", label: qsTr("GL2 (OpenGL)") }
                     ]
                     textRole: "label"
                     currentIndex: {

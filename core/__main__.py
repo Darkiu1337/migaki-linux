@@ -259,7 +259,7 @@ def _upscale_note(args):
 
 
 def _tools_status(args):
-    from . import detect, store, tools_renpy, tools_rpgmaker
+    from . import detect, store, tools_renpy, tools_rpgmaker, tools_rpgmaker_decrypt, tools_unren
     path = args.path or ""
     gid = args.gid or ""
     if gid and not path:
@@ -271,8 +271,16 @@ def _tools_status(args):
         "supports_rpgmaker_tools": False, "supports_renpy_tools": False,
     }
     root = det.get("root") or (path if os.path.isdir(path) else os.path.dirname(path))
-    rpg = tools_rpgmaker.status(root, game_id=gid) if det.get("supports_rpgmaker_tools") and root else {"supported": False}
-    rp = tools_renpy.status(path or root, game_id=gid) if det.get("supports_renpy_tools") and (path or root) else {"supported": False}
+    if det.get("supports_rpgmaker_tools") and root:
+        rpg = tools_rpgmaker.status(root, game_id=gid)
+        rpg["decrypter"] = tools_rpgmaker_decrypt.scan_game(root)
+    else:
+        rpg = {"supported": False}
+    if det.get("supports_renpy_tools") and (path or root):
+        rp = tools_renpy.status(path or root, game_id=gid)
+        rp["unren"] = tools_unren.status(path or root, game_id=gid)
+    else:
+        rp = {"supported": False}
     _jprint({
         "gid": gid,
         "detect": det,
@@ -283,7 +291,7 @@ def _tools_status(args):
 
 
 def _tools_toggle(args):
-    from . import detect, store, tools_renpy, tools_rpgmaker
+    from . import detect, store, tools_renpy, tools_rpgmaker, tools_unren
     path = args.path or ""
     gid = args.gid or ""
     if gid and not path:
@@ -296,15 +304,38 @@ def _tools_toggle(args):
     root = det.get("root") or (path if os.path.isdir(path) else os.path.dirname(path))
     enabled = args.state == "on"
     tool = args.tool
-    if tool in ("hide_textbox", "no_alt_skip", "save_slots_100"):
+    if tool in ("hide_textbox", "no_alt_skip", "save_slots_100", "live_editor"):
         res = tools_rpgmaker.toggle_plugin(root, tool, enabled, game_id=gid)
     elif tool == "renpy_urm":
         res = tools_renpy.toggle_urm(path or root, enabled, game_id=gid)
     elif tool == "renpy_textbox":
         res = tools_renpy.toggle_textbox(path or root, enabled, game_id=gid)
+    elif tool in tools_unren.TWEAKS:
+        res = tools_unren.toggle_tweak(path or root, tool, enabled, game_id=gid)
     else:
         _jprint({"ok": False, "message": f"Unknown tool '{tool}'."})
         return 1
+    _jprint(res)
+    return 0 if res.get("ok") else 1
+
+
+def _unren_action(args):
+    from . import store, tools_unren
+    path = args.path or ""
+    gid = args.gid or ""
+    if gid and not path:
+        game = store.load_games().get(gid) or {}
+        path = game.get("path", "")
+    if not path:
+        _jprint({"ok": False, "message": "Game path is empty.", "logs": []})
+        return 1
+    res = tools_unren.run_action(
+        path,
+        args.action,
+        overwrite=args.overwrite,
+        try_harder=args.try_harder,
+        game_id=gid,
+    )
     _jprint(res)
     return 0 if res.get("ok") else 1
 
@@ -319,6 +350,31 @@ def _rpgmaker_fix_pkg(args):
     det = detect.detect_summary(path) if path else {}
     root = det.get("root") or (path if os.path.isdir(path) else os.path.dirname(path))
     res = tools_rpgmaker.apply_package_fixes(root, game_id=gid)
+    _jprint(res)
+    return 0 if res.get("ok") else 1
+
+
+def _rpgmaker_decrypt(args):
+    from . import detect, store, tools_rpgmaker_decrypt
+    path = args.path or ""
+    gid = args.gid or ""
+    if gid and not path:
+        game = store.load_games().get(gid) or {}
+        path = game.get("path", "")
+    if not path:
+        _jprint({"ok": False, "message": "Game path is empty.", "logs": []})
+        return 1
+    det = detect.detect_summary(path)
+    root = det.get("root") or (path if os.path.isdir(path) else os.path.dirname(path))
+    res = tools_rpgmaker_decrypt.decrypt_folders(
+        root,
+        folders=args.folder or None,
+        images_only=args.images_only,
+        output_subdir=args.output_dir,
+        overwrite=args.overwrite,
+        ignore_fake_header=args.ignore_header,
+        custom_key=args.key,
+    )
     _jprint(res)
     return 0 if res.get("ok") else 1
 
@@ -559,6 +615,29 @@ def build_parser():
     p.add_argument("--gid", default="")
     p.add_argument("--path", default="")
     p.set_defaults(fn=_rpgmaker_fix_pkg)
+
+    p = sub.add_parser("rpgmaker-decrypt")
+    p.add_argument("--gid", default="")
+    p.add_argument("--path", default="")
+    p.add_argument("--folder", action="append", default=[])
+    p.add_argument("--images-only", action="store_true")
+    p.add_argument("--output-dir", default="migaki_decrypted")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--ignore-header", action="store_true")
+    p.add_argument("--key", default="")
+    p.set_defaults(fn=_rpgmaker_decrypt)
+
+    p = sub.add_parser("unren-action")
+    p.add_argument("--gid", default="")
+    p.add_argument("--path", default="")
+    p.add_argument(
+        "--action",
+        choices=("extract", "decompile", "extract_decompile", "tweaks_on", "tweaks_off", "full"),
+        required=True,
+    )
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--try-harder", action="store_true")
+    p.set_defaults(fn=_unren_action)
 
     p = sub.add_parser("bridge-check")
     p.set_defaults(fn=_bridge_check)

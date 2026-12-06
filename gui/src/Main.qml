@@ -130,6 +130,12 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
 
                     AppButton {
+                        visible: Boolean(backend.rpgEditor && backend.rpgEditor.connected)
+                        text: qsTr("Live Editor")
+                        onClicked: dialogs.openLiveEditor()
+                    }
+
+                    AppButton {
                         objectName: "addGameButton"
                         primary: true
                         text: qsTr("+ Add Game")
@@ -668,8 +674,8 @@ ApplicationWindow {
                                                         model: [
                                                             { id: "all", label: qsTr("All") },
                                                             { id: "cnn", label: "CNN" },
-                                                            { id: "soft", label: "Soft" },
-                                                            { id: "clear", label: "3D Clear" }
+                                                            { id: "soft", label: qsTr("Soft") },
+                                                            { id: "clear", label: qsTr("3D Clear") }
                                                         ]
                                                         Rectangle {
                                                             required property var modelData
@@ -835,6 +841,40 @@ ApplicationWindow {
 
                                                         readonly property var prof: win.curGame.upscale_profile || ({})
 
+                                                        function localizedFilterLabel(val, fallback) {
+                                                            void translator.language
+                                                            switch (val) {
+                                                            case "cunny": return qsTr("CuNNy 4x16-NVL (Balanced)")
+                                                            case "cunny-4x12": return qsTr("CuNNy 4x12-NVL (Light)")
+                                                            case "cunny-4x24": return qsTr("CuNNy 4x24-NVL (Sharp)")
+                                                            case "cunny-8x32": return qsTr("CuNNy 8x32-NVL (Ultra)")
+                                                            case "linear": return qsTr("Bilinear")
+                                                            case "nearest": return qsTr("Nearest Neighbor")
+                                                            case "pixel": return qsTr("Pixel (Integer)")
+                                                            default: return fallback || val
+                                                            }
+                                                        }
+
+                                                        function localizedVerdict(v) {
+                                                            void translator.language
+                                                            switch (v) {
+                                                            case "exact": return qsTr("EXACT")
+                                                            case "downscale": return qsTr("DOWNSCALE")
+                                                            case "upscale": return qsTr("UPSCALE")
+                                                            default: return qsTr("DISABLED")
+                                                            }
+                                                        }
+
+                                                        function localizedUpscaleNote(note) {
+                                                            void translator.language
+                                                            if (!note) return ""
+                                                            if (note === "Launch once with 2x upscale enabled to measure.")
+                                                                return qsTr("Launch once with 2x upscale enabled to measure.")
+                                                            const m = note.match(/^2x lands exactly on (.+)$/)
+                                                            if (m) return qsTr("2x lands exactly on %1").arg(m[1])
+                                                            return note
+                                                        }
+
                                                         ColumnLayout {
                                                             Layout.fillWidth: true
                                                             spacing: 4
@@ -853,6 +893,17 @@ ApplicationWindow {
                                                                 Material.roundedScale: theme.radius
                                                                 model: backend.upscaleFilters
                                                                 textRole: "label"
+                                                                displayText: {
+                                                                    const item = backend.upscaleFilters[currentIndex]
+                                                                    return item ? upOptCol.localizedFilterLabel(item.value, item.label) : currentText
+                                                                }
+                                                                delegate: ItemDelegate {
+                                                                    required property var modelData
+                                                                    width: parent ? parent.width : 300
+                                                                    implicitHeight: 30
+                                                                    font.pixelSize: theme.textSize - 1
+                                                                    text: upOptCol.localizedFilterLabel(modelData.value, modelData.label)
+                                                                }
                                                                 currentIndex: {
                                                                     const cur = upOptCol.prof.filter || "cunny"
                                                                     for (let i = 0; i < backend.upscaleFilters.length; ++i) {
@@ -942,7 +993,7 @@ ApplicationWindow {
                                                                         color: theme.muted
                                                                     }
                                                                     Label {
-                                                                        text: (upOptCol.prof.verdict || "disabled").toUpperCase()
+                                                                        text: upOptCol.localizedVerdict(upOptCol.prof.verdict || "disabled")
                                                                         font.bold: true
                                                                         font.pixelSize: theme.textSize - 2
                                                                         color: upOptCol.prof.verdict === "exact" ? theme.success
@@ -963,7 +1014,7 @@ ApplicationWindow {
                                                                 }
                                                                 Label {
                                                                     Layout.fillWidth: true
-                                                                    text: upOptCol.prof.note || ""
+                                                                    text: upOptCol.localizedUpscaleNote(upOptCol.prof.note || "")
                                                                     wrapMode: Text.Wrap
                                                                     font.pixelSize: theme.textSize - 2
                                                                     color: theme.muted
@@ -1078,6 +1129,9 @@ ApplicationWindow {
                                         anchors.margins: 14
                                         game: win.curGame
                                         tools: backend.selectedTools
+                                        onOpenUnrenRequested: dialogs.openUnren()
+                                        onOpenLiveEditorRequested: dialogs.openLiveEditor()
+                                        onOpenDecrypterRequested: dialogs.openDecrypter()
                                     }
                                 }
                             }
@@ -1204,6 +1258,24 @@ ApplicationWindow {
                                                             font.pixelSize: theme.textSize - 1
                                                             Material.roundedScale: theme.radius
                                                             model: backend.gpus
+                                                            displayText: {
+                                                                void translator.language
+                                                                return currentText === "auto (discrete GPU preferred)"
+                                                                       ? qsTr("Auto (discrete GPU preferred)")
+                                                                       : currentText
+                                                            }
+                                                            delegate: ItemDelegate {
+                                                                required property string modelData
+                                                                width: parent ? parent.width : 300
+                                                                implicitHeight: 28
+                                                                font.pixelSize: theme.textSize - 1
+                                                                text: {
+                                                                    void translator.language
+                                                                    return modelData === "auto (discrete GPU preferred)"
+                                                                           ? qsTr("Auto (discrete GPU preferred)")
+                                                                           : modelData
+                                                                }
+                                                            }
                                                             currentIndex: {
                                                                 const idx = backend.gpus.indexOf(win.curGame.gpu || "auto (discrete GPU preferred)")
                                                                 return idx >= 0 ? idx : 0

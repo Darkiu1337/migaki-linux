@@ -29,6 +29,7 @@ from .library import slugify
 HIDE_TEXTBOX = "hide_textbox"
 NO_ALT_SKIP = "no_alt_skip"
 SAVE_SLOTS_100 = "save_slots_100"
+LIVE_EDITOR = "live_editor"
 
 PLUGIN_NAME = "Migaki_HideTextbox"
 PLUGIN_DESCRIPTION = "Migaki: Hide/show the message textbox with the H key."
@@ -38,6 +39,15 @@ NO_ALT_SKIP_DESCRIPTION = "Migaki: Prevent Alt / Alt+Tab / Alt+Enter from skippi
 
 SAVE_SLOTS_100_NAME = "Migaki_SaveSlots100"
 SAVE_SLOTS_100_DESCRIPTION = "Migaki: Expand the save menu to 100 manual save slots."
+
+LIVE_EDITOR_NAME = "Migaki_LiveEditor"
+LIVE_EDITOR_DESCRIPTION = "Migaki: Real-time Live Editor & Trainer (ws://127.0.0.1:6678 + F7 overlay)."
+LIVE_EDITOR_SOURCE_PATH = Path(__file__).resolve().parent / "rpgmaker_live_editor.js"
+LIVE_EDITOR_SOURCE = (
+    LIVE_EDITOR_SOURCE_PATH.read_text(encoding="utf-8")
+    if LIVE_EDITOR_SOURCE_PATH.is_file()
+    else ""
+)
 
 # Plugin names that AniShade used before the port.  We recognise them so a
 # game already modded by AniShade keeps working and can be migrated cleanly.
@@ -658,6 +668,12 @@ PLUGINS: dict[str, PluginSpec] = {
         description=SAVE_SLOTS_100_DESCRIPTION,
         source=SAVE_SLOTS_100_SOURCE,
     ),
+    LIVE_EDITOR: PluginSpec(
+        key=LIVE_EDITOR,
+        name=LIVE_EDITOR_NAME,
+        description=LIVE_EDITOR_DESCRIPTION,
+        source=LIVE_EDITOR_SOURCE,
+    ),
 }
 ALL_MANAGED_NAMES: tuple[str, ...] = tuple(spec.name for spec in PLUGINS.values())
 
@@ -668,6 +684,7 @@ PLUGIN_LABELS: dict[str, str] = {
     HIDE_TEXTBOX: "Hide message textbox (H)",
     NO_ALT_SKIP: "Stop Alt from skipping dialogue",
     SAVE_SLOTS_100: "100 manual save slots",
+    LIVE_EDITOR: "Live Editor & Trainer (F7)",
 }
 
 
@@ -1687,8 +1704,9 @@ def _plugin_is_active(js_dir: str | Path, plugin_key: str) -> bool:
         text, _encoding, _bom = _read_plugins_text(Path(js_dir) / "plugins.js")
     except OSError:
         return False
-    return is_plugin_enabled(text, spec.name) or is_plugin_enabled(
-        text, LEGACY_PLUGIN_NAMES[plugin_key]
+    legacy_name = LEGACY_PLUGIN_NAMES.get(plugin_key, "")
+    return is_plugin_enabled(text, spec.name) or (
+        bool(legacy_name) and is_plugin_enabled(text, legacy_name)
     )
 
 
@@ -1754,7 +1772,7 @@ def _install_plugin(
             "disabled_incompatible": [],
         }
 
-    legacy_name = LEGACY_PLUGIN_NAMES[plugin_key]
+    legacy_name = LEGACY_PLUGIN_NAMES.get(plugin_key, "")
     already_managed = is_plugin_enabled(text, spec.name) and plugin_target.is_file()
 
     # Game-level backup of the untouched plugins.js on the first managed install.
@@ -1766,12 +1784,23 @@ def _install_plugin(
             game_state["plugins_js_original_sha256"] = _sha256_bytes(raw)
 
     updated = text
-    if has_plugin_entry(updated, legacy_name):
+    if legacy_name and has_plugin_entry(updated, legacy_name):
         updated = unregister_plugin_in_text(updated, legacy_name)
     updated = register_plugin_in_text(updated, spec.name, spec.description)
     updated, disabled_incompatible = disable_incompatible_mz_plugins(js_dir, updated)
 
-    plugin_bytes = spec.source.encode("utf-8")
+    plugin_source = spec.source
+    if plugin_key == LIVE_EDITOR and backup_dir is None:
+        try:
+            cfg_data = json.loads(Path(paths.CONFIG_JSON).read_text(encoding="utf-8"))
+            lang = str(cfg_data.get("language") or "en").strip()
+            if lang in ("pt-BR", "pt"):
+                plugin_source = plugin_source.replace(
+                    'var DEFAULT_LANG = "en";', 'var DEFAULT_LANG = "pt-BR";', 1
+                )
+        except (OSError, ValueError):
+            pass
+    plugin_bytes = plugin_source.encode("utf-8")
     _atomic_write(plugin_target, plugin_bytes)
 
     updated_bytes = _encode_plugins(updated, encoding, has_bom)
@@ -1781,13 +1810,14 @@ def _install_plugin(
         _atomic_write(plugins_js, updated_bytes)
 
     # Remove the equivalent AniShade plugin file, keeping a backup.
-    legacy_file = js_dir / "plugins" / f"{legacy_name}.js"
-    if legacy_file.is_file():
-        _backup_file(legacy_file, _backups_root(backup_dir), slug, f"{legacy_name}.js")
-        try:
-            legacy_file.unlink()
-        except OSError:
-            pass
+    if legacy_name:
+        legacy_file = js_dir / "plugins" / f"{legacy_name}.js"
+        if legacy_file.is_file():
+            _backup_file(legacy_file, _backups_root(backup_dir), slug, f"{legacy_name}.js")
+            try:
+                legacy_file.unlink()
+            except OSError:
+                pass
 
     manifest = {
         "name": spec.name,
@@ -1824,7 +1854,7 @@ def _uninstall_plugin(
     backup_dir: str | Path | None,
 ) -> dict:
     spec = PLUGINS[plugin_key]
-    legacy_name = LEGACY_PLUGIN_NAMES[plugin_key]
+    legacy_name = LEGACY_PLUGIN_NAMES.get(plugin_key, "")
     plugins_js = js_dir / "plugins.js"
     plugins = game_state.get("plugins") if isinstance(game_state.get("plugins"), dict) else {}
     manifest = plugins.get(plugin_key) if isinstance(plugins, dict) else {}
@@ -1870,12 +1900,16 @@ def _uninstall_plugin(
                 game_state.pop("plugins_js_original_sha256", None)
             else:
                 cleaned = unregister_plugin_in_text(text, spec.name)
-                cleaned = unregister_plugin_in_text(cleaned, legacy_name)
+                if legacy_name:
+                    cleaned = unregister_plugin_in_text(cleaned, legacy_name)
                 cleaned_bytes = _encode_plugins(cleaned, encoding, has_bom)
                 if cleaned_bytes != raw:
                     _atomic_write(plugins_js, cleaned_bytes)
 
-    for filename in (spec.filename, f"{legacy_name}.js"):
+    filenames = [spec.filename]
+    if legacy_name:
+        filenames.append(f"{legacy_name}.js")
+    for filename in filenames:
         candidate = js_dir / "plugins" / filename
         if not candidate.is_file():
             continue
@@ -1935,8 +1969,9 @@ def status(
         except OSError:
             text = ""
         for key, spec in PLUGINS.items():
-            active = is_plugin_enabled(text, spec.name) or is_plugin_enabled(
-                text, LEGACY_PLUGIN_NAMES[key]
+            legacy_name = LEGACY_PLUGIN_NAMES.get(key, "")
+            active = is_plugin_enabled(text, spec.name) or (
+                bool(legacy_name) and is_plugin_enabled(text, legacy_name)
             )
             plugins[key] = {
                 "active": active,
