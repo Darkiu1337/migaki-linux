@@ -110,6 +110,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     });
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
+    rebuildCache();
     refreshRounding();
     reload();
 }
@@ -190,49 +191,44 @@ QColor Theme::color(const QString &key) const {
     return fallbackColors().value(key, fallbackColors().value("foreground"));
 }
 
-QColor Theme::surface() const {
+void Theme::rebuildCache() {
+    m_accent = color("accent");
+    m_accentHover = m_accent.darker(108);
+    m_background = color("background");
+    m_foreground = color("foreground");
+    m_success = color("green");
+    m_warning = color("yellow");
+    m_danger = color("red");
+    m_dangerHover = m_danger.darker(112);
+
     if (const auto it = m_colors.constFind("lighter_background"); it != m_colors.constEnd())
-        return *it;
-    return m_light ? blend(background(), foreground(), 0.045)
-                   : blend(background(), foreground(), 0.055);
-}
+        m_surface = *it;
+    else
+        m_surface = m_light ? blend(m_background, m_foreground, 0.045)
+                            : blend(m_background, m_foreground, 0.055);
 
-QColor Theme::surfaceRaised() const {
-    return m_light ? blend(background(), foreground(), 0.08)
-                   : blend(background(), foreground(), 0.095);
-}
+    m_surfaceRaised = m_light ? blend(m_background, m_foreground, 0.08)
+                              : blend(m_background, m_foreground, 0.095);
+    m_border = m_light ? blend(m_background, m_foreground, 0.16)
+                       : blend(m_background, m_foreground, 0.14);
 
-QColor Theme::border() const {
-    return m_light ? blend(background(), foreground(), 0.16)
-                   : blend(background(), foreground(), 0.14);
-}
-
-QColor Theme::muted() const {
-    const QColor raw = color("muted");
-    // Ensure muted text remains readable on both dark and light backgrounds.
-    const double bgLum = luminance(background());
-    const double rawLum = luminance(raw);
+    const QColor rawMuted = color("muted");
+    const double bgLum = luminance(m_background);
+    const double rawLum = luminance(rawMuted);
     const double ratio = (std::max(bgLum, rawLum) + 0.05) / (std::min(bgLum, rawLum) + 0.05);
-    if (ratio >= 3.0)
-        return raw;
-    return blend(foreground(), background(), 0.35);
-}
+    m_muted = (ratio >= 3.0) ? rawMuted : blend(m_foreground, m_background, 0.35);
 
-QVariantMap Theme::colors() const {
-    QVariantMap out;
+    m_accentForeground = luminance(m_accent) > .179 ? QColor("#0d0d10") : QColor("#ffffff");
+
+    m_colorsMap.clear();
     for (auto it = fallbackColors().begin(); it != fallbackColors().end(); ++it)
-        out.insert(it.key(), it.value());
+        m_colorsMap.insert(it.key(), it.value());
     for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
-        out.insert(it.key(), it.value());
-    out.insert("surface", surface());
-    out.insert("surface_raised", surfaceRaised());
-    out.insert("border", border());
-    out.insert("muted_readable", muted());
-    return out;
-}
-
-QColor Theme::accentForeground() const {
-    return luminance(accent()) > .179 ? QColor("#0d0d10") : QColor("#ffffff");
+        m_colorsMap.insert(it.key(), it.value());
+    m_colorsMap.insert("surface", m_surface);
+    m_colorsMap.insert("surface_raised", m_surfaceRaised);
+    m_colorsMap.insert("border", m_border);
+    m_colorsMap.insert("muted_readable", m_muted);
 }
 
 void Theme::reload() {
@@ -272,6 +268,7 @@ void Theme::reload() {
         m_colors = palette.colors;
         m_light = light;
         m_textSize = sz;
+        rebuildCache();
         emit changed();
     }
 }

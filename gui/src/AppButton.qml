@@ -22,17 +22,15 @@ Item {
         radius: Math.min(4, theme.radius)
         color: {
             if (btn.danger)
-                return hover.hovered ? Qt.darker(theme.danger, 1.12) : theme.danger
+                return hover.hovered ? theme.dangerHover : theme.danger
             if (btn.primary)
-                return hover.hovered ? Qt.darker(theme.accent, 1.08) : theme.accent
+                return hover.hovered ? theme.accentHover : theme.accent
             if (btn.ghost)
                 return hover.hovered ? theme.surfaceRaised : "transparent"
             return hover.hovered ? theme.surfaceRaised : theme.surface
         }
         border.width: (btn.primary || btn.danger || btn.ghost) ? 0 : 1
         border.color: hover.hovered ? theme.accent : theme.border
-
-        Behavior on color { ColorAnimation { duration: 60 } }
     }
 
     Label {

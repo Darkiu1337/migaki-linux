@@ -45,6 +45,15 @@ ApplicationWindow {
     readonly property var curGame: backend.selectedGame
     readonly property bool hasSelection: Boolean(backend.selectedGid && curGame && curGame.gid)
 
+    // Intercept WM close requests (e.g. Hyprland Mod+Q) when a submenu/dialog is open
+    // so only the active dialog closes instead of terminating the whole launcher.
+    onClosing: function(close) {
+        if (dialogs.anyOpen) {
+            close.accepted = false
+            dialogs.closeActive()
+        }
+    }
+
     // Keyboard-first shortcuts (Omarchy standard)
     Shortcut { sequence: "?"; enabled: !win.textInputFocused; onActivated: dialogs.toggleHelp() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
@@ -228,25 +237,18 @@ ApplicationWindow {
                                 objectName: "gameList"
                                 anchors.fill: parent
                                 clip: true
-                                spacing: 4
+                                spacing: 0
+                                cacheBuffer: 240
                                 model: backend.games
 
-                                delegate: Rectangle {
+                                delegate: Item {
                                     id: rowDelegate
                                     required property var modelData
                                     required property int index
                                     readonly property bool isSelected: modelData.gid === backend.selectedGid
 
                                     width: ListView.view.width
-                                    height: 56
-                                    radius: Math.min(4, theme.radius)
-                                    color: isSelected
-                                           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
-                                           : (rowHover.hovered ? theme.surfaceRaised : "transparent")
-                                    border.width: isSelected ? 1 : 0
-                                    border.color: isSelected ? theme.accent : "transparent"
-
-                                    Behavior on color { ColorAnimation { duration: 60 } }
+                                    height: 60
 
                                     HoverHandler {
                                         id: rowHover
@@ -257,92 +259,108 @@ ApplicationWindow {
                                     }
 
                                     Rectangle {
-                                        visible: rowDelegate.isSelected
-                                        width: 3
-                                        height: parent.height - 12
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 2
-                                        radius: Math.min(2, theme.radius)
-                                        color: theme.accent
-                                    }
-
-                                    RowLayout {
                                         anchors.fill: parent
-                                        anchors.leftMargin: 8
-                                        anchors.rightMargin: 8
-                                        spacing: 8
+                                        anchors.topMargin: 2
+                                        anchors.bottomMargin: 2
+                                        radius: Math.min(4, theme.radius)
+                                        color: rowDelegate.isSelected
+                                               ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
+                                               : (rowHover.hovered ? theme.surfaceRaised : "transparent")
+                                        border.width: rowDelegate.isSelected ? 1 : 0
+                                        border.color: rowDelegate.isSelected ? theme.accent : "transparent"
 
                                         Rectangle {
-                                            Layout.preferredWidth: 28
-                                            Layout.preferredHeight: 28
-                                            radius: Math.min(4, theme.radius)
-                                            color: theme.background
-                                            border.width: 1
-                                            border.color: theme.border
-
-                                            Image {
-                                                anchors.fill: parent
-                                                anchors.margins: 2
-                                                source: rowDelegate.modelData.icon || ""
-                                                fillMode: Image.PreserveAspectFit
-                                                visible: status === Image.Ready
-                                            }
-                                            Label {
-                                                anchors.centerIn: parent
-                                                visible: !rowDelegate.modelData.icon
-                                                text: (rowDelegate.modelData.name || "M").substring(0, 1).toUpperCase()
-                                                font.bold: true
-                                                font.pixelSize: theme.textSize
-                                                color: theme.accent
-                                            }
+                                            visible: rowDelegate.isSelected
+                                            width: 3
+                                            height: parent.height - 12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 2
+                                            radius: Math.min(2, theme.radius)
+                                            color: theme.accent
                                         }
 
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 1
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 8
+                                            anchors.rightMargin: 8
+                                            spacing: 8
 
-                                            Label {
-                                                Layout.fillWidth: true
-                                                text: rowDelegate.modelData.name || ""
-                                                elide: Text.ElideRight
-                                                font.pixelSize: theme.textSize - 1
-                                                font.weight: rowDelegate.isSelected ? Font.DemiBold : Font.Normal
-                                                color: theme.foreground
+                                            Rectangle {
+                                                Layout.preferredWidth: 28
+                                                Layout.preferredHeight: 28
+                                                radius: Math.min(4, theme.radius)
+                                                color: theme.background
+                                                border.width: 1
+                                                border.color: theme.border
+
+                                                Image {
+                                                    anchors.fill: parent
+                                                    anchors.margins: 2
+                                                    source: rowDelegate.modelData.icon || ""
+                                                    sourceSize.width: 56
+                                                    sourceSize.height: 56
+                                                    asynchronous: true
+                                                    cache: true
+                                                    fillMode: Image.PreserveAspectFit
+                                                    visible: status === Image.Ready
+                                                }
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    visible: !rowDelegate.modelData.icon
+                                                    text: (rowDelegate.modelData.name || "M").substring(0, 1).toUpperCase()
+                                                    font.bold: true
+                                                    font.pixelSize: theme.textSize
+                                                    color: theme.accent
+                                                }
                                             }
 
-                                            RowLayout {
+                                            ColumnLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 5
-
-                                                Label {
-                                                    text: rowDelegate.modelData.runnerLabel || ""
-                                                    font.pixelSize: Math.max(10, theme.textSize - 3)
-                                                    color: theme.muted
-                                                }
-
-                                                Label {
-                                                    text: "·"
-                                                    font.pixelSize: Math.max(10, theme.textSize - 3)
-                                                    color: theme.muted
-                                                }
+                                                spacing: 1
 
                                                 Label {
                                                     Layout.fillWidth: true
-                                                    text: rowDelegate.modelData.modeTag || ""
+                                                    text: rowDelegate.modelData.name || ""
                                                     elide: Text.ElideRight
-                                                    font.pixelSize: Math.max(10, theme.textSize - 3)
-                                                    color: rowDelegate.modelData.upscaleOn
-                                                           ? theme.colors.cyan
-                                                           : (rowDelegate.modelData.shadersOn ? theme.accent : theme.muted)
+                                                    font.pixelSize: theme.textSize - 1
+                                                    font.weight: rowDelegate.isSelected ? Font.DemiBold : Font.Normal
+                                                    color: theme.foreground
                                                 }
 
-                                                Rectangle {
-                                                    visible: Boolean(rowDelegate.modelData.running)
-                                                    Layout.preferredWidth: 7
-                                                    Layout.preferredHeight: 7
-                                                    radius: 4
-                                                    color: theme.success
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 5
+
+                                                    Label {
+                                                        text: rowDelegate.modelData.runnerLabel || ""
+                                                        font.pixelSize: Math.max(10, theme.textSize - 3)
+                                                        color: theme.muted
+                                                    }
+
+                                                    Label {
+                                                        text: "·"
+                                                        font.pixelSize: Math.max(10, theme.textSize - 3)
+                                                        color: theme.muted
+                                                    }
+
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: rowDelegate.modelData.modeTag || ""
+                                                        elide: Text.ElideRight
+                                                        font.pixelSize: Math.max(10, theme.textSize - 3)
+                                                        color: rowDelegate.modelData.upscaleOn
+                                                               ? theme.colors.cyan
+                                                               : (rowDelegate.modelData.shadersOn ? theme.accent : theme.muted)
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: Boolean(rowDelegate.modelData.running)
+                                                        Layout.preferredWidth: 7
+                                                        Layout.preferredHeight: 7
+                                                        radius: 4
+                                                        color: theme.success
+                                                    }
                                                 }
                                             }
                                         }
@@ -454,6 +472,10 @@ ApplicationWindow {
                                         anchors.fill: parent
                                         anchors.margins: 2
                                         source: win.curGame.icon || ""
+                                        sourceSize.width: 72
+                                        sourceSize.height: 72
+                                        asynchronous: true
+                                        cache: true
                                         fillMode: Image.PreserveAspectFit
                                         visible: status === Image.Ready
                                     }
@@ -576,8 +598,6 @@ ApplicationWindow {
                                            : (tabHover.hovered ? theme.surface : "transparent")
                                     border.width: 1
                                     border.color: active ? theme.accent : theme.border
-
-                                    Behavior on color { ColorAnimation { duration: 60 } }
 
                                     HoverHandler {
                                         id: tabHover
@@ -790,8 +810,6 @@ ApplicationWindow {
                                                                 border.width: 1
                                                                 border.color: containsActive ? theme.accent : theme.border
 
-                                                                Behavior on border.color { ColorAnimation { duration: 60 } }
-
                                                                 ColumnLayout {
                                                                     id: sfCol
                                                                     width: parent.width
@@ -801,16 +819,16 @@ ApplicationWindow {
                                                                         Layout.fillWidth: true
                                                                         implicitHeight: 36
                                                                         radius: Math.min(4, theme.radius)
-                                                                        color: sfHeaderMouse.containsMouse
+                                                                        color: sfHeaderHover.hovered
                                                                                ? theme.surfaceRaised
                                                                                : "transparent"
 
-                                                                        MouseArea {
-                                                                            id: sfHeaderMouse
-                                                                            anchors.fill: parent
-                                                                            hoverEnabled: true
+                                                                        HoverHandler {
+                                                                            id: sfHeaderHover
                                                                             cursorShape: Qt.PointingHandCursor
-                                                                            onClicked: win.toggleShaderFamily(shaderFamilyBox.famKey)
+                                                                        }
+                                                                        TapHandler {
+                                                                            onTapped: win.toggleShaderFamily(shaderFamilyBox.famKey)
                                                                         }
 
                                                                         RowLayout {
@@ -1035,8 +1053,6 @@ ApplicationWindow {
                                                                     border.width: 1
                                                                     border.color: containsActive ? theme.accent : theme.border
 
-                                                                    Behavior on border.color { ColorAnimation { duration: 60 } }
-
                                                                     ColumnLayout {
                                                                         id: ufCol
                                                                         width: parent.width
@@ -1046,16 +1062,16 @@ ApplicationWindow {
                                                                             Layout.fillWidth: true
                                                                             implicitHeight: 36
                                                                             radius: Math.min(4, theme.radius)
-                                                                            color: ufHeaderMouse.containsMouse
+                                                                            color: ufHeaderHover.hovered
                                                                                    ? theme.surfaceRaised
                                                                                    : "transparent"
 
-                                                                            MouseArea {
-                                                                                id: ufHeaderMouse
-                                                                                anchors.fill: parent
-                                                                                hoverEnabled: true
+                                                                            HoverHandler {
+                                                                                id: ufHeaderHover
                                                                                 cursorShape: Qt.PointingHandCursor
-                                                                                onClicked: win.toggleUpscaleFamily(upFamilyBox.famKey)
+                                                                            }
+                                                                            TapHandler {
+                                                                                onTapped: win.toggleUpscaleFamily(upFamilyBox.famKey)
                                                                             }
 
                                                                             RowLayout {
@@ -1126,18 +1142,16 @@ ApplicationWindow {
                                                                                     radius: Math.min(4, theme.radius)
                                                                                     color: sel
                                                                                            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
-                                                                                           : (upOptMouse.containsMouse ? theme.surfaceRaised : theme.surface)
+                                                                                           : (upOptHover.hovered ? theme.surfaceRaised : theme.surface)
                                                                                     border.width: sel ? 1.5 : 1
                                                                                     border.color: sel ? theme.accent : theme.border
 
-                                                                                    Behavior on color { ColorAnimation { duration: 60 } }
-
-                                                                                    MouseArea {
-                                                                                        id: upOptMouse
-                                                                                        anchors.fill: parent
-                                                                                        hoverEnabled: true
+                                                                                    HoverHandler {
+                                                                                        id: upOptHover
                                                                                         cursorShape: Qt.PointingHandCursor
-                                                                                        onClicked: backend.updateUpscaleFilter(modelData.value)
+                                                                                    }
+                                                                                    TapHandler {
+                                                                                        onTapped: backend.updateUpscaleFilter(modelData.value)
                                                                                     }
 
                                                                                     RowLayout {
@@ -1358,11 +1372,9 @@ ApplicationWindow {
                                                     color: sel ? theme.accent : theme.background
                                                     border.width: 1
                                                     border.color: sel ? theme.accent : theme.border
-                                                    Behavior on color { ColorAnimation { duration: 60 } }
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
+                                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                                    TapHandler {
+                                                        onTapped: {
                                                             perfRow.customFpsEditing = false
                                                             backend.updateField("fps", modelData)
                                                         }
@@ -1390,11 +1402,9 @@ ApplicationWindow {
                                                 color: sel ? theme.accent : theme.background
                                                 border.width: 1
                                                 border.color: sel ? theme.accent : theme.border
-                                                Behavior on color { ColorAnimation { duration: 60 } }
-                                                MouseArea {
-                                                    anchors.fill: parent
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
+                                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                                TapHandler {
+                                                    onTapped: {
                                                         perfRow.customFpsEditing = true
                                                         if (perfRow.isCustomFps)
                                                             customFpsField.text = perfRow.curFps
@@ -1875,7 +1885,9 @@ ApplicationWindow {
                                                 font.pixelSize: theme.textSize - 2
                                                 color: theme.foreground
                                                 background: null
-                                                text: backend.logText || qsTr("No logs yet.")
+                                                text: win.activeTab === 3
+                                                      ? (backend.logText || qsTr("No logs yet."))
+                                                      : ""
                                             }
                                         }
                                     }
@@ -1916,6 +1928,7 @@ ApplicationWindow {
 
     Dialogs {
         id: dialogs
+        objectName: "dialogs"
         anchors.fill: parent
         rightToLeft: win.rightToLeft
     }

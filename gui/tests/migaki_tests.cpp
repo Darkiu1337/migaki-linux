@@ -192,6 +192,27 @@ private slots:
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(win != nullptr);
         QCOMPARE(backend.totalGameCount(), 3);
+
+        // Verify lazy tool dialogs open cleanly with full geometry and zero QML warnings.
+        QObject *dialogs = win->findChild<QObject *>("dialogs");
+        QVERIFY(dialogs != nullptr);
+        for (const auto &spec : QList<QPair<const char *, const char *>>{
+                 {"openUnren", "unrenDialog"},
+                 {"openLiveEditor", "rpgLiveEditorDialog"},
+                 {"openDecrypter", "rpgDecrypterDialog"},
+             }) {
+            QVERIFY(QMetaObject::invokeMethod(dialogs, spec.first));
+            QObject *dlg = win->findChild<QObject *>(spec.second);
+            QVERIFY2(dlg != nullptr, spec.second);
+            QVERIFY2(dlg->property("visible").toBool(), spec.second);
+            QVERIFY2(dlg->property("width").toDouble() >= 500.0, spec.second);
+            QVERIFY2(dlg->property("height").toDouble() >= 400.0, spec.second);
+            // WM close (e.g. Hyprland Mod+Q) must close only the open dialog, not the window.
+            QVERIFY(!win->close());
+            QVERIFY2(win->isVisible(), spec.second);
+            QTRY_VERIFY2(!dlg->property("visible").toBool(), spec.second);
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable("QML warnings after opening dialogs:\n" + warnings.join("\n")));
     }
 
     void rpgEditorWebSocketHandshakeAndSnapshot() {

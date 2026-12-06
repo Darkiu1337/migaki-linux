@@ -9,21 +9,57 @@ Item {
     id: dialogs
 
     required property bool rightToLeft
-    readonly property bool anyOpen: addDialog.opened || settingsDialog.opened
-                                    || doctorDialog.opened || threadDialog.opened
-                                    || helpDialog.opened || promptDialog.opened
-                                    || deleteDialog.opened || unrenDialog.opened
-                                    || rpgLiveEditorDialog.opened || rpgDecrypterDialog.opened
+    property var unrenDialog: null
+    property var rpgLiveEditorDialog: null
+    property var rpgDecrypterDialog: null
+
+    readonly property bool anyOpen: addDialog.visible || settingsDialog.visible
+                                    || doctorDialog.visible || threadDialog.visible
+                                    || helpDialog.visible || promptDialog.visible
+                                    || deleteDialog.visible
+                                    || Boolean(unrenDialog && unrenDialog.visible)
+                                    || Boolean(rpgLiveEditorDialog && rpgLiveEditorDialog.visible)
+                                    || Boolean(rpgDecrypterDialog && rpgDecrypterDialog.visible)
+
+    function ensureDialog(propName, comp) {
+        if (!dialogs[propName]) {
+            dialogs[propName] = comp.createObject(dialogs, {
+                rightToLeft: Qt.binding(function() { return dialogs.rightToLeft })
+            })
+        }
+        return dialogs[propName]
+    }
 
     function openAdd() { backend.resetAddDraft(); addDialog.open() }
     function openSettings() { settingsDialog.open() }
     function openDoctor() { doctorDialog.open(); backend.runDoctor(false) }
     function openThreads() { threadDialog.open(); backend.startThreadPicker() }
-    function toggleHelp() { helpDialog.opened ? helpDialog.close() : helpDialog.open() }
+    function toggleHelp() { helpDialog.visible ? helpDialog.close() : helpDialog.open() }
     function openDeleteConfirm() { deleteDialog.open() }
-    function openUnren() { unrenDialog.open() }
-    function openLiveEditor() { rpgLiveEditorDialog.open() }
-    function openDecrypter() { rpgDecrypterDialog.open() }
+    function openUnren() {
+        const d = ensureDialog("unrenDialog", unrenComponent)
+        if (d) d.open()
+    }
+    function openLiveEditor() {
+        const d = ensureDialog("rpgLiveEditorDialog", liveEditorComponent)
+        if (d) d.open()
+    }
+    function openDecrypter() {
+        const d = ensureDialog("rpgDecrypterDialog", decrypterComponent)
+        if (d) d.open()
+    }
+    function closeActive() {
+        if (promptDialog.visible) { promptDialog.close(); return }
+        if (deleteDialog.visible) { deleteDialog.close(); return }
+        if (rpgLiveEditorDialog && rpgLiveEditorDialog.visible) { rpgLiveEditorDialog.close(); return }
+        if (rpgDecrypterDialog && rpgDecrypterDialog.visible) { rpgDecrypterDialog.close(); return }
+        if (unrenDialog && unrenDialog.visible) { unrenDialog.close(); return }
+        if (threadDialog.visible) { threadDialog.close(); return }
+        if (doctorDialog.visible) { doctorDialog.close(); return }
+        if (settingsDialog.visible) { settingsDialog.close(); return }
+        if (addDialog.visible) { addDialog.close(); return }
+        if (helpDialog.visible) { helpDialog.close(); return }
+    }
 
     Connections {
         target: backend
@@ -849,18 +885,18 @@ Item {
         }
     }
 
-    UnRenDialog {
-        id: unrenDialog
-        rightToLeft: dialogs.rightToLeft
+    Component {
+        id: unrenComponent
+        UnRenDialog {}
     }
 
-    RpgLiveEditorDialog {
-        id: rpgLiveEditorDialog
-        rightToLeft: dialogs.rightToLeft
+    Component {
+        id: liveEditorComponent
+        RpgLiveEditorDialog {}
     }
 
-    RpgDecrypterDialog {
-        id: rpgDecrypterDialog
-        rightToLeft: dialogs.rightToLeft
+    Component {
+        id: decrypterComponent
+        RpgDecrypterDialog {}
     }
 }

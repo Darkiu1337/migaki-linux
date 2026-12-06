@@ -200,6 +200,7 @@ private:
     bool saveConfigStore();
     bool saveUpscaleStore();
     QString uniqueId(const QString &base) const;
+    void rebuildIconCache();
     QString cachedIconFor(const QString &gid) const;
     QString lastBrowseDir() const;
     void rememberBrowseDir(const QString &path);
@@ -209,6 +210,8 @@ private:
     void runCoreJson(const QStringList &args, JsonCallback cb);
     void probeSystemAsync();
     void fetchMissingIcons();
+    void scheduleSelectionRefresh();
+    void schedulePreviewRefresh();
     void refreshPreview();
     void refreshUpscaleProfile(const QString &gid);
     void startLaunchProcess(const QString &gid, const QString &mode);
@@ -226,6 +229,9 @@ private:
     QJsonObject m_upscale;
     QVariantMap m_settings;
     QVariantMap m_upscaleProfiles;
+    QHash<QString, QString> m_iconUrlCache;
+    QHash<QString, QVariantMap> m_toolsCache;
+    QProcessEnvironment m_cachedCoreEnv;
 
     QString m_selectedGid;
     QVariantMap m_selectedTools;
@@ -270,6 +276,9 @@ private:
     QString m_toastMessage;
     bool m_toastIsError = false;
     QTimer m_toastTimer;
+    QTimer m_selectRefreshTimer;
+    QTimer m_previewTimer;
+    QTimer m_iconNotifyTimer;
 
     QVariantMap m_addDraft;
     QSet<QString> m_iconAttempted;

@@ -69,6 +69,39 @@ Backend::Backend(const QString &repoRoot, const QString &configDir, FilePicker *
     m_toastTimer.setInterval(4000);
     connect(&m_toastTimer, &QTimer::timeout, this, &Backend::dismissToast);
 
+    m_selectRefreshTimer.setSingleShot(true);
+    m_selectRefreshTimer.setInterval(65);
+    connect(&m_selectRefreshTimer, &QTimer::timeout, this, [this] {
+        if (m_selectedGid.isEmpty() || m_demoMode)
+            return;
+        refreshSelectedTools();
+        refreshUpscaleProfile(m_selectedGid);
+        refreshPreview();
+    });
+
+    m_previewTimer.setSingleShot(true);
+    m_previewTimer.setInterval(50);
+    connect(&m_previewTimer, &QTimer::timeout, this, &Backend::refreshPreview);
+
+    m_iconNotifyTimer.setSingleShot(true);
+    m_iconNotifyTimer.setInterval(80);
+    connect(&m_iconNotifyTimer, &QTimer::timeout, this, [this] {
+        emit gamesChanged();
+        if (!m_selectedGid.isEmpty())
+            emit selectionChanged();
+    });
+
+    // Build core QProcessEnvironment once instead of copying OS env on every call.
+    m_cachedCoreEnv = QProcessEnvironment::systemEnvironment();
+    const QString existingPy = m_cachedCoreEnv.value("PYTHONPATH");
+    m_cachedCoreEnv.insert("PYTHONPATH", existingPy.isEmpty() ? m_repoRoot : m_repoRoot + ":" + existingPy);
+    const QString localBin = QDir::homePath() + "/.local/bin";
+    const QString envPath = m_cachedCoreEnv.value("PATH");
+    if (!envPath.split(':').contains(localBin))
+        m_cachedCoreEnv.insert("PATH", localBin + ":" + envPath);
+    if (!m_configDir.isEmpty() && m_configDir != QDir::homePath() + "/.config/migaki")
+        m_cachedCoreEnv.insert("MIGAKI_GAMES_JSON", gamesJsonPath());
+
     m_rpgEditor = new RpgEditorServer(this);
     connect(m_rpgEditor, &RpgEditorServer::toastRequested, this, &Backend::showToast);
 
@@ -229,6 +262,7 @@ void Backend::loadStores() {
     m_games = readJsonFile(gamesJsonPath()).value("games").toObject();
     m_upscale = readJsonFile(upscaleJsonPath()).value("games").toObject();
     m_settings = readJsonFile(configJsonPath()).toVariantMap();
+    rebuildIconCache();
     emit gamesChanged();
     emit settingsChanged();
 }
@@ -288,13 +322,23 @@ QString Backend::uniqueId(const QString &base) const {
     return gid;
 }
 
-QString Backend::cachedIconFor(const QString &gid) const {
-    for (const char *ext : {".png", ".ico"}) {
-        const QString p = m_iconCacheDir + "/" + gid + ext;
-        if (QFileInfo::exists(p))
-            return QUrl::fromLocalFile(p).toString();
+void Backend::rebuildIconCache() {
+    m_iconUrlCache.clear();
+    QDir dir(m_iconCacheDir);
+    if (!dir.exists())
+        return;
+    const QStringList entries = dir.entryList({"*.png", "*.ico"}, QDir::Files);
+    for (const QString &fn : entries) {
+        const QFileInfo fi(dir.filePath(fn));
+        const QString gid = fi.completeBaseName();
+        // Prefer .png over .ico if both exist.
+        if (!m_iconUrlCache.contains(gid) || fn.endsWith(".png", Qt::CaseInsensitive))
+            m_iconUrlCache.insert(gid, QUrl::fromLocalFile(fi.absoluteFilePath()).toString());
     }
-    return {};
+}
+
+QString Backend::cachedIconFor(const QString &gid) const {
+    return m_iconUrlCache.value(gid);
 }
 
 QVariantList Backend::games() const {
@@ -429,7 +473,7 @@ void Backend::selectGame(const QString &gid) {
     if (m_selectedGid == gid)
         return;
     m_selectedGid = gid;
-    m_selectedTools.clear();
+    m_selectedTools = m_toolsCache.value(gid);
     m_logText.clear();
     if (m_demoMode) {
         if (gid == "sakura-sky") {
@@ -524,9 +568,21 @@ void Backend::selectGame(const QString &gid) {
     emit selectionChanged();
     emit toolsChanged();
     emit logChanged();
-    refreshSelectedTools();
-    refreshUpscaleProfile(gid);
-    refreshPreview();
+    if (m_demoMode)
+        refreshPreview();
+    else
+        scheduleSelectionRefresh();
+}
+
+void Backend::scheduleSelectionRefresh() {
+    m_selectRefreshTimer.start();
+}
+
+void Backend::schedulePreviewRefresh() {
+    if (m_demoMode)
+        refreshPreview();
+    else
+        m_previewTimer.start();
 }
 
 void Backend::selectIndex(int row) {
@@ -596,9 +652,12 @@ void Backend::updateField(const QString &field, const QVariant &value) {
 
     m_games.insert(m_selectedGid, g);
     saveGamesStore();
-    emit gamesChanged();
+    const bool sidebarChanged = (field == "name" || field == "runner" || field == "path"
+                                 || field == "variant" || field == "shaders" || field == "upscale");
+    if (sidebarChanged)
+        emit gamesChanged();
     emit selectionChanged();
-    refreshPreview();
+    schedulePreviewRefresh();
     if (field == "path" || field == "runner")
         refreshSelectedTools();
     if (field == "upscale" || field == "path" || field == "runner")
@@ -633,9 +692,10 @@ void Backend::updateTranslateField(const QString &field, const QVariant &value) 
     g.insert("translate", trObj);
     m_games.insert(m_selectedGid, g);
     saveGamesStore();
-    emit gamesChanged();
+    if (field == "enabled")
+        emit gamesChanged();
     emit selectionChanged();
-    refreshPreview();
+    schedulePreviewRefresh();
 }
 
 void Backend::updateUpscaleFilter(const QString &filter) {
@@ -657,7 +717,7 @@ void Backend::updateUpscaleFilter(const QString &filter) {
     m_upscaleProfiles.insert(m_selectedGid, prof);
     emit gamesChanged();
     emit selectionChanged();
-    refreshPreview();
+    schedulePreviewRefresh();
 }
 
 void Backend::updateUpscaleRender(const QString &render) {
@@ -687,16 +747,7 @@ void Backend::updateUpscaleRender(const QString &render) {
 }
 
 QProcessEnvironment Backend::coreEnv() const {
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    const QString existingPy = env.value("PYTHONPATH");
-    env.insert("PYTHONPATH", existingPy.isEmpty() ? m_repoRoot : m_repoRoot + ":" + existingPy);
-    const QString localBin = QDir::homePath() + "/.local/bin";
-    const QString path = env.value("PATH");
-    if (!path.split(':').contains(localBin))
-        env.insert("PATH", localBin + ":" + path);
-    if (!m_configDir.isEmpty() && m_configDir != QDir::homePath() + "/.config/migaki")
-        env.insert("MIGAKI_GAMES_JSON", gamesJsonPath());
-    return env;
+    return m_cachedCoreEnv;
 }
 
 void Backend::runCoreJson(const QStringList &args, JsonCallback cb) {
@@ -787,10 +838,10 @@ void Backend::fetchMissingIcons() {
             continue;
         m_iconAttempted.insert(gid);
         runCoreJson({"icon", gid}, [this, gid](const QJsonObject &obj, bool ok, const QString &) {
-            if (ok && !obj.value("icon").toString().isEmpty()) {
-                emit gamesChanged();
-                if (gid == m_selectedGid)
-                    emit selectionChanged();
+            const QString iconPath = obj.value("icon").toString();
+            if (ok && !iconPath.isEmpty()) {
+                m_iconUrlCache.insert(gid, QUrl::fromLocalFile(iconPath).toString());
+                m_iconNotifyTimer.start();
             }
         });
     }
@@ -805,9 +856,13 @@ void Backend::refreshSelectedTools() {
         return;
     runCoreJson({"tools-status", "--gid", gid, "--path", path},
                 [this, gid](const QJsonObject &obj, bool ok, const QString &) {
-                    if (!ok || gid != m_selectedGid)
+                    if (!ok)
                         return;
-                    m_selectedTools = obj.toVariantMap();
+                    const QVariantMap map = obj.toVariantMap();
+                    m_toolsCache.insert(gid, map);
+                    if (gid != m_selectedGid)
+                        return;
+                    m_selectedTools = map;
                     emit toolsChanged();
                 });
 }
