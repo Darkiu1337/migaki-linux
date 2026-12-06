@@ -151,24 +151,84 @@ def list_gpus():
     return names
 
 
-def gpu_pci_id(gpu_name: str) -> str:
-    """Resolve a Vulkan device display name to `vendor:device` hex for gamescope.
+def _drm_pci_ids_by_vendor() -> dict[str, list[str]]:
+    """Read `vendor:device` hex pairs from DRM sysfs (never wakes sleeping GPUs)."""
+    by_vendor: dict[str, list[str]] = {}
+    for d in sorted(glob.glob("/sys/class/drm/card*/device")):
+        try:
+            with open(os.path.join(d, "vendor"), encoding="utf-8") as f:
+                v_raw = f.read().strip().lower()
+            with open(os.path.join(d, "device"), encoding="utf-8") as f:
+                dev_raw = f.read().strip().lower()
+        except OSError:
+            continue
+        vname = _PCI_VENDOR_NAMES.get(v_raw, "")
+        vid = v_raw.removeprefix("0x").zfill(4)
+        did = dev_raw.removeprefix("0x").zfill(4)
+        if vname and vid and did:
+            by_vendor.setdefault(vname, []).append(f"{vid}:{did}")
+    return by_vendor
 
-    Uses cached `details` from `~/.cache/migaki/gpus.json` when available so
-    command previewing never wakes a sleeping discrete GPU via `vulkaninfo`.
+
+def gpu_pci_id(gpu_name: str) -> str:
+    """Resolve a Vulkan device display name (or `'auto...'`) to `vendor:device` hex.
+
+    When `gpu_name` is empty or starts with `'auto'`, picks the discrete GPU
+    (preferring NVIDIA, then a cached `DISCRETE_GPU`, then the active output GPU)
+    so gamescope runs CuNNy on the dGPU instead of defaulting to an iGPU.
+
+    Never invokes `vulkaninfo` during UI interactions:
+      1. Cached `details` in `~/.cache/migaki/gpus.json`.
+      2. DRM sysfs `/sys/class/drm/card*/device/{vendor,device}` (0.2ms, zero wake).
+      3. Only as a last resort (multi-GPU same vendor, cold cache), probe once
+         via `vulkaninfo` and persist `details` into `gpus.json`.
     """
-    if not gpu_name or gpu_name.startswith("auto"):
-        return ""
+    is_auto = not gpu_name or gpu_name.startswith("auto")
     try:
         with open(paths.GPU_CACHE, encoding="utf-8") as f:
             cached = json.load(f)
-        for g in cached.get("details") or []:
-            name = g.get("name", "")
-            if (name == gpu_name or gpu_name in name) and g.get("pci_id"):
-                return g["pci_id"]
+        cached_details = cached.get("details") or []
     except (OSError, ValueError, TypeError):
-        pass
-    for g in list_gpu_details():
+        cached_details = []
+
+    if is_auto:
+        # Prefer a discrete GPU from cached Vulkan details (NVIDIA first).
+        disc = [g for g in cached_details if g.get("type") == "DISCRETE_GPU" and g.get("pci_id")]
+        if disc:
+            nv = [g for g in disc if "nvidia" in g.get("name", "").lower()]
+            return (nv or disc)[0]["pci_id"]
+        # Fall back to DRM sysfs without waking GPUs: NVIDIA dGPU first, then
+        # active display GPU when multiple adapters exist.
+        by_vendor = _drm_pci_ids_by_vendor()
+        if by_vendor.get("nvidia"):
+            return by_vendor["nvidia"][0]
+        if sum(len(v) for v in by_vendor.values()) > 1:
+            for v in connector_gpu_vendors():
+                if by_vendor.get(v):
+                    return by_vendor[v][0]
+        return ""
+
+    for g in cached_details:
+        name = g.get("name", "")
+        if (name == gpu_name or gpu_name in name) and g.get("pci_id"):
+            return g["pci_id"]
+
+    low = gpu_name.lower()
+    want_vendor = (
+        "nvidia" if "nvidia" in low
+        else ("amd" if any(k in low for k in ("amd", "radeon", "ati"))
+              else ("intel" if "intel" in low else ""))
+    )
+    if want_vendor:
+        drm_ids = _drm_pci_ids_by_vendor().get(want_vendor, [])
+        if len(drm_ids) == 1:
+            return drm_ids[0]
+
+    details = list_gpu_details()
+    if details:
+        gpus = ["auto (discrete GPU preferred)"] + [g["name"] for g in details]
+        save_gpu_cache(gpus, gpu_fingerprint(), details=details)
+    for g in details:
         if g["name"] == gpu_name or gpu_name in g["name"]:
             if g.get("pci_id"):
                 return g["pci_id"]

@@ -41,14 +41,14 @@ def run_mode(game, gid=None, unfiltered=False):
     if unfiltered:
         return "unfiltered A/B (no shaders, no overlay, no upscale)"
     parts = []
+    if not filter_disabled(game):
+        parts.append(f"shaders {game.get('variant', 'L')}")
     if game.get("upscale") == "1":
         flt = upscale.filter_for(gid) if gid else upscale.DEFAULT_FILTER
         label = upscale.FILTER_LABELS.get(flt, flt)
         parts.append(f"2x upscale ({label})")
-    elif filter_disabled(game):
-        parts.append("shaders off")
-    else:
-        parts.append(f"shaders {game.get('variant', 'L')}")
+    if not parts:
+        parts.append("unfiltered")
     if game.get("hud") == "1":
         parts.append("overlay on")
     return " + ".join(parts)
@@ -58,7 +58,7 @@ def build_command(game, gid=None):
     """Argv for a library entry (mirrors the bash runners)."""
     runner = game["runner"]
     variant = game.get("variant", "L")
-    fps = game.get("fps", "60")
+    fps = game.get("fps", "off")
     hud = game.get("hud", "0")
     gpu = game.get("gpu", "auto (discrete GPU preferred)")
     pmode = game.get("prefix_mode", "shared")
@@ -125,6 +125,9 @@ def _with_upscale(game, gid, argv):
             "--filter", upscale.filter_for(gid),
             "--gameid", gid,
         ]
+        # Let vkBasalt shaders stack with gamescope 2x upscale when shaders are on.
+        if not filter_disabled(game):
+            wrapper.append("--restore")
         # Pass the chosen GPU's PCI vendor:device ID so gamescope composites on
         # the same GPU the game renders on instead of a hardcoded PCI ID.
         gpu = game.get("gpu", "")
@@ -169,7 +172,7 @@ def build_translate_command(game, gid, setup=False):
             os.path.join(paths.SCRIPTS_DIR, "rpgmaker-migaki.sh"),
             "--variant", game.get("variant", "L"),
             "--gpu", gpu_icd(game.get("gpu", "auto (discrete GPU preferred)")),
-            "--fps", game.get("fps", "60"),
+            "--fps", game.get("fps", "off"),
             "--translate", "--gameid", gid,
             "--gamepath", game["path"],
         ]

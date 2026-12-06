@@ -273,7 +273,10 @@ QVariantList Backend::games() const {
         const bool translateOn = g.value("translate").toObject().value("enabled").toString("0") == "1";
 
         QString modeTag;
-        if (upscaleOn) {
+        if (upscaleOn && shadersOn) {
+            const QString flt = m_upscale.value(gid).toObject().value("filter").toString("cunny");
+            modeTag = variant + " + " + (flt.startsWith("cunny") ? "CuNNy 2x" : flt.toUpper() + " 2x");
+        } else if (upscaleOn) {
             const QString flt = m_upscale.value(gid).toObject().value("filter").toString("cunny");
             modeTag = flt.startsWith("cunny") ? "CuNNy 2x" : flt.toUpper() + " 2x";
         } else if (!shadersOn) {
@@ -316,7 +319,7 @@ QVariantMap Backend::selectedGame() const {
     if (!m.contains("name")) m.insert("name", m_selectedGid);
     if (!m.contains("runner")) m.insert("runner", "proton");
     if (!m.contains("variant")) m.insert("variant", "L");
-    if (!m.contains("fps")) m.insert("fps", "60");
+    if (!m.contains("fps")) m.insert("fps", "off");
     if (!m.contains("hud")) m.insert("hud", "0");
     if (!m.contains("gpu")) m.insert("gpu", "auto (discrete GPU preferred)");
     if (!m.contains("prefix_mode")) m.insert("prefix_mode", "shared");
@@ -343,6 +346,8 @@ QVariantMap Backend::selectedGame() const {
         up.insert("filter", saved.value("filter").toString("cunny"));
         up.insert("render", saved.value("render").toString("960x540"));
         up.insert("render_set", saved.value("render_set").toBool(false));
+        up.insert("render_source", saved.value("render_set").toBool(false) ? "manual" : "auto");
+        up.insert("engine_base", QString());
         up.insert("output", saved.value("output").toString("1920x1080"));
         up.insert("verdict", saved.value("verdict").toString("disabled"));
         up.insert("observed_input", saved.value("observed_input").toString());
@@ -466,6 +471,8 @@ void Backend::updateField(const QString &field, const QVariant &value) {
     refreshPreview();
     if (field == "path" || field == "runner")
         refreshSelectedTools();
+    if (field == "upscale" || field == "path" || field == "runner")
+        refreshUpscaleProfile(m_selectedGid);
 }
 
 void Backend::updateTranslateField(const QString &field, const QVariant &value) {
@@ -804,6 +811,8 @@ void Backend::resetAddDraft() {
         {"path", ""},
         {"runner", "proton"},
         {"variant", "L"},
+        {"shaders", "1"},
+        {"upscale", m_gamescopeInstalled ? "1" : "0"},
         {"engine", ""},
         {"detail", ""},
         {"confidence", ""},
@@ -939,13 +948,13 @@ bool Backend::commitAddGame() {
     entry.insert("path", path);
     entry.insert("variant", variant);
     entry.insert("gpu", "auto (discrete GPU preferred)");
-    entry.insert("fps", "60");
+    entry.insert("fps", "off");
     entry.insert("hud", "0");
     entry.insert("prefix_mode", "shared");
     entry.insert("lang", "");
     entry.insert("wow64", "1");
-    entry.insert("shaders", "1");
-    entry.insert("upscale", "0");
+    entry.insert("shaders", m_addDraft.value("shaders", "1").toString());
+    entry.insert("upscale", m_addDraft.value("upscale", "0").toString());
     entry.insert("renpy_renderer", "auto");
     entry.insert("gl_mode", "zink");
     QJsonObject trObj;
@@ -1430,7 +1439,7 @@ void Backend::loadDemoData() {
     rpg.insert("runner", "rpgmaker");
     rpg.insert("path", "/home/demo/Games/VillageChronicle");
     rpg.insert("variant", "L");
-    rpg.insert("fps", "60");
+    rpg.insert("fps", "off");
     rpg.insert("hud", "0");
     rpg.insert("gpu", "auto (discrete GPU preferred)");
     rpg.insert("shaders", "1");
@@ -1442,7 +1451,7 @@ void Backend::loadDemoData() {
     rp.insert("runner", "native");
     rp.insert("path", "/home/demo/Games/SakuraSky/SakuraSky.sh");
     rp.insert("variant", "Soft_L");
-    rp.insert("fps", "60");
+    rp.insert("fps", "off");
     rp.insert("hud", "0");
     rp.insert("gpu", "auto (discrete GPU preferred)");
     rp.insert("shaders", "1");
@@ -1455,7 +1464,7 @@ void Backend::loadDemoData() {
     vn.insert("runner", "proton");
     vn.insert("path", "/home/demo/Games/WhiteAlbum/Game.exe");
     vn.insert("variant", "M");
-    vn.insert("fps", "60");
+    vn.insert("fps", "off");
     vn.insert("hud", "0");
     vn.insert("gpu", "auto (discrete GPU preferred)");
     vn.insert("prefix_mode", "shared");

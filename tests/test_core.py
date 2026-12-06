@@ -105,13 +105,45 @@ class CommandAndUpscaleTests(unittest.TestCase):
         self.assertIn("--prefix-mode", argv)
         self.assertIn("game", argv)
 
-    def test_run_mode_is_truthful_when_upscale_enabled(self):
-        game = {"upscale": "1", "shaders": "1", "variant": "L", "hud": "0"}
-        with mock.patch("core.upscale.filter_for", return_value="cunny-4x24"):
-            mode = commands.run_mode(game, "g1")
-        self.assertIn("2x upscale", mode)
-        self.assertIn("4x24", mode)
-        self.assertNotIn("shaders L", mode)
+    def test_run_mode_and_restore_when_upscale_and_shaders_toggle(self):
+        both = {"runner": "proton", "path": "/g/a.exe", "upscale": "1", "shaders": "1", "variant": "L", "hud": "0"}
+        only_up = {"runner": "proton", "path": "/g/a.exe", "upscale": "1", "shaders": "0", "variant": "L", "hud": "0"}
+        with mock.patch("core.upscale.filter_for", return_value="cunny-4x24"), \
+             mock.patch("os.access", return_value=True):
+            mode_both = commands.run_mode(both, "g1")
+            mode_up = commands.run_mode(only_up, "g1")
+            argv_both = commands.build_command(both, "g1")
+            argv_up = commands.build_command(only_up, "g1")
+        self.assertIn("shaders L", mode_both)
+        self.assertIn("2x upscale", mode_both)
+        self.assertIn("--restore", argv_both)
+        self.assertIn("--fps", argv_both)
+        self.assertEqual(argv_both[argv_both.index("--fps") + 1], "off")
+        self.assertIn("2x upscale", mode_up)
+        self.assertNotIn("shaders L", mode_up)
+        self.assertNotIn("--restore", argv_up)
+
+    def test_engine_base_detects_mz_mv_plugins_and_renpy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mz = Path(tmp) / "MZ"
+            (mz / "data").mkdir(parents=True)
+            (mz / "data" / "System.json").write_text(
+                '{"advanced": {"screenWidth": 1280, "screenHeight": 720}}', encoding="utf-8"
+            )
+            self.assertEqual(upscale.engine_base(str(mz), "rpgmaker"), "1280x720")
+
+            mv = Path(tmp) / "MV"
+            (mv / "www" / "js").mkdir(parents=True)
+            (mv / "www" / "js" / "plugins.js").write_text(
+                'var $plugins = [{"name":"Community_Basic","status":true,"parameters":{"screenWidth":"1024","screenHeight":"576"}}];',
+                encoding="utf-8",
+            )
+            self.assertEqual(upscale.engine_base(str(mv), "rpgmaker"), "1024x576")
+
+            rp = Path(tmp) / "Ren"
+            (rp / "game").mkdir(parents=True)
+            (rp / "game" / "gui.rpy").write_text("init python:\n    gui.init(1280, 720)\n", encoding="utf-8")
+            self.assertEqual(upscale.engine_base(str(rp / "Ren.sh"), "native"), "1280x720")
 
     def test_upscale_verdict_math(self):
         rec_exact = upscale.recommend(

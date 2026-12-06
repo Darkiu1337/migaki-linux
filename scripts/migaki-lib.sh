@@ -646,6 +646,21 @@ d = json.load(open(p))
 extra = " --use-gl=angle --use-angle=vulkan --disable-gpu-sandbox --ignore-gpu-blocklist --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan"
 if "--use-angle=vulkan" not in d.get("chromium-args", ""):
     d["chromium-args"] = d.get("chromium-args", "") + extra
+# Inside gamescope, match the NW.js window to the exact virtual display size
+# (borderless); rpgmaker-migaki.sh then triggers DOM fullscreen (same as F4) so
+# Chromium presents exact 1:1 WxH pixels instead of clamping to (W-1)x(H-1).
+gs_res = os.environ.get("MIGAKI_GAMESCOPE_RENDER", "").strip().lower()
+if "x" in gs_res:
+    try:
+        w, h = (int(x) for x in gs_res.split("x", 1))
+        if w > 0 and h > 0:
+            win = d.setdefault("window", {})
+            win["width"] = w
+            win["height"] = h
+            win["frame"] = False
+            win["resizable"] = False
+    except ValueError:
+        pass
 tmp = p + ".migaki.tmp"
 with open(tmp, "w") as f:
     json.dump(d, f, indent=2)
@@ -665,7 +680,7 @@ ak_template_restore() {
 # MangoHud fps limit (+optional overlay) for runners without a DXVK cap.
 # FPS: number or off. HUD: 1 = show overlay, 0 = limit silently (no_display).
 ak_mangohud_env() {
-  local fps="${1:-60}" hud="${2:-0}"
+  local fps="${1:-off}" hud="${2:-0}"
   if [ "$fps" = "off" ] && [ "$hud" = "0" ]; then
     return 0
   fi

@@ -55,6 +55,7 @@ core_cmd() { env PYTHONPATH="$REPO" python3 -m core "$@"; }
 FILTER="cunny"
 RENDER=""
 OUTPUT=""
+REFRESH=""
 VKDEV="${MIGAKI_VK_DEVICE:-}"
 BACKEND="sdl"
 RESTORE=0
@@ -73,6 +74,7 @@ while [ $# -gt 0 ]; do
     --filter)   FILTER="${2:?--filter needs a value}"; shift 2 ;;
     --render)   RENDER="${2:?--render needs WxH}"; shift 2 ;;
     --output)   OUTPUT="${2:?--output needs WxH}"; shift 2 ;;
+    --refresh)  REFRESH="${2:?--refresh needs Hz}"; shift 2 ;;
     --gameid)   GAMEID="${2:?--gameid needs an id}"; shift 2 ;;
     --log)      LOGFILE="${2:?--log needs a file}"; shift 2 ;;
     --probe)    PROBE=1; shift ;;
@@ -136,11 +138,13 @@ RW="${RENDER%x*}"; RH="${RENDER#*x}"
 OW="${OUTPUT%x*}"; OH="${OUTPUT#*x}"
 
 # The game command lives in a throwaway script so that the gamescope argv holds
-# no game name and no game path.
+# no game name and no game path. Export MIGAKI_GAMESCOPE_RENDER so runners like
+# rpgmaker-migaki.sh can open borderless at the exact virtual mode (no F4 needed).
 inner="$(mktemp -t migaki-gs-inner-XXXXXX.sh)"
 {
   echo '#!/bin/sh'
   echo "rm -f \"\$0\""
+  printf 'export MIGAKI_GAMESCOPE_RENDER=%q\n' "${RW}x${RH}"
   printf 'exec'
   printf ' %q' "$@"
   printf '\n'
@@ -171,9 +175,17 @@ if [ -n "${MIGAKI_GAMESCOPE_ARGS:-}" ]; then
   read -r -a extra <<< "$MIGAKI_GAMESCOPE_ARGS"
 fi
 
+if [ -z "$REFRESH" ]; then
+  REFRESH="$(env PYTHONPATH="$REPO" python3 -c \
+    'from core import upscale; print(upscale.monitor_refresh())' 2>/dev/null || true)"
+fi
+
 gs_cmd=("$GS" --backend "$BACKEND" --fullscreen)
 if [ -n "$VKDEV" ]; then
   gs_cmd+=(--prefer-vk-device "$VKDEV")
+fi
+if [[ "$REFRESH" =~ ^[0-9]+$ ]] && [ "$REFRESH" -ge 30 ]; then
+  gs_cmd+=(-r "$REFRESH")
 fi
 gs_cmd+=(-w "$RW" -h "$RH" -W "$OW" -H "$OH" -F "$FILTER" "${extra[@]}" -- "$inner")
 

@@ -19,7 +19,7 @@
 #   --variant NAME                 Restore strength (S|M|L|Soft_S|Soft_M|Soft_L|VL|UL|Soft_VL|Soft_UL) or a
 #                                  Clear 3D preset (Clear|Clear_Vivid|Clear_AA)
 #   --gpu nvidia|amd|intel|auto  Vulkan device for game+filter (default: auto)
-#   --fps N|off          MangoHud frame cap (default: 60; off disables)
+#   --fps N|off          MangoHud frame cap (default: off)
 #   --hud                show MangoHud overlay (fps readout)
 #   --nwjsversion VER    pass through to rpgmaker-linux (e.g. 0.115.0)
 #   --translate          live VN translation: inject the page hook (the NW.js
@@ -46,7 +46,7 @@ GAMEPATH=""
 GPU="auto"
 NWJSVER=""
 NOFALLBACK=0
-FPS="60"
+FPS="off"
 HUD=0
 DRYRUN=0
 TRANSLATE=0
@@ -100,7 +100,37 @@ rpg_autoload_dir() {
 rpg_remove_hook() {
   local d
   d="$(rpg_autoload_dir 2>/dev/null || true)"
-  [ -n "$d" ] && rm -f "$d/migaki_hook.js"
+  [ -n "$d" ] && rm -f "$d/migaki_hook.js" "$d/migaki_gs_fullscreen.js"
+}
+rpg_install_gs_fullscreen() {
+  [ -n "${MIGAKI_GAMESCOPE_RENDER:-}" ] || return 0
+  local d
+  d="$(rpg_autoload_dir 2>/dev/null || true)"
+  [ -n "$d" ] || return 0
+  mkdir -p "$d"
+  cat > "$d/migaki_gs_fullscreen.js" <<'JS'
+// Temporary Migaki helper: enter DOM fullscreen (same as pressing F4) inside
+// gamescope so NW.js/Chromium outputs exact 1:1 native pixels instead of (W-1)x(H-1).
+(function () {
+  var tries = 0;
+  function enter() {
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    try {
+      if (typeof Graphics !== "undefined" && typeof Graphics._requestFullScreen === "function") {
+        Graphics._requestFullScreen();
+        return;
+      }
+      if (document.body && document.body.webkitRequestFullScreen) {
+        document.body.webkitRequestFullScreen();
+        return;
+      }
+    } catch (e) {}
+    if (++tries < 30) setTimeout(enter, 150);
+  }
+  if (document.readyState === "complete") setTimeout(enter, 200);
+  else window.addEventListener("load", function () { setTimeout(enter, 200); }, { once: true });
+})();
+JS
 }
 rpg_stop_bridge() {
   pkill -f "[r]pgmaker_bridge.py" 2>/dev/null || true
@@ -172,6 +202,9 @@ fi
 cleanup() { ak_template_restore; rpg_translate_cleanup; }
 trap cleanup EXIT INT TERM
 ak_template_patch
+if [ "$DRYRUN" != "1" ]; then
+  rpg_install_gs_fullscreen
+fi
 if [ "$TRANSLATE" = "1" ] && [ "$DRYRUN" != "1" ]; then
   rpg_translate_start
 fi

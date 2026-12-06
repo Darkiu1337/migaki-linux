@@ -166,6 +166,28 @@ Item {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+                RowLayout {
+                    spacing: 8
+                    Label { text: qsTr("Shaders"); font.pixelSize: theme.textSize; color: theme.foreground }
+                    AppSwitch {
+                        checked: (backend.addDraft.shaders || "1") !== "0"
+                        onToggled: function(val) { backend.setAddDraftField("shaders", val ? "1" : "0") }
+                    }
+                }
+                RowLayout {
+                    spacing: 8
+                    Label { text: qsTr("2x Upscale"); font.pixelSize: theme.textSize; color: theme.foreground }
+                    AppSwitch {
+                        checked: backend.addDraft.upscale === "1"
+                        onToggled: function(val) { backend.setAddDraftField("upscale", val ? "1" : "0") }
+                    }
+                }
+                Item { Layout.fillWidth: true }
+            }
+
             Label {
                 Layout.fillWidth: true
                 visible: Boolean(backend.addDraft.error)

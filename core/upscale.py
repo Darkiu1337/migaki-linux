@@ -156,22 +156,77 @@ def monitor_size():
     )
 
 
+def monitor_refresh() -> int:
+    """Focused monitor refresh rate in Hz (rounded int), or 0 when unavailable."""
+    try:
+        raw = subprocess.run(
+            ["hyprctl", "monitors", "-j"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        monitors = json.loads(raw)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+    if not isinstance(monitors, list):
+        return 0
+    for focused_only in (True, False):
+        for mon in monitors:
+            if not isinstance(mon, dict):
+                continue
+            if focused_only and not mon.get("focused"):
+                continue
+            try:
+                hz = int(round(float(mon.get("refreshRate", 0))))
+            except (TypeError, ValueError):
+                hz = 0
+            if hz >= 30:
+                return hz
+    return 0
+
+
 def default_render(mon=None):
     """Half the monitor: the largest base whose 2x output still fits."""
     w, h = mon or monitor_size()
     return f"{w // 2}x{h // 2}"
 
 
-def engine_base(path, runner):
-    """Resolution the engine itself is configured for ('960x720'), or ''."""
-    if runner != "rpgmaker" or not path:
+def engine_base(path, runner=""):
+    """Resolution the engine itself is configured for ('816x624', '1280x720'), or ''.
+
+    Inspects RPG Maker MV/MZ (`System.json`, `plugins.js`, `package.json`),
+    Ren'Py (`game/gui.rpy`, `game/options.rpy`), and KiriKiri (`Config.tjs`)
+    regardless of which runner was picked.
+    """
+    if not path:
         return ""
     root = path if os.path.isdir(path) else os.path.dirname(path)
+    if not os.path.isdir(root):
+        return ""
+
+    # 1. RPG Maker MZ / MV (plugins override System.json / package.json)
     for sub in ("www", ""):
         found = _plugins_resolution(os.path.join(root, sub, "js", "plugins.js"))
         if found:
             return found
-    return _package_resolution(os.path.join(root, "package.json"))
+    for sub in ("", "www"):
+        found = _rpgmaker_system_resolution(os.path.join(root, sub, "data", "System.json"))
+        if found:
+            return found
+    found = _package_resolution(os.path.join(root, "package.json"))
+    if found:
+        return found
+
+    # 2. Ren'Py (gui.init(W, H) or config.screen_width/height)
+    game_dir = os.path.join(root, "game") if os.path.isdir(os.path.join(root, "game")) else root
+    found = _renpy_resolution(game_dir)
+    if found:
+        return found
+
+    # 3. KiriKiri (Config.tjs)
+    found = _kirikiri_resolution(root)
+    if found:
+        return found
+
+    return ""
 
 
 def _plugins_resolution(file):
@@ -184,21 +239,88 @@ def _plugins_resolution(file):
     if not isinstance(plugins, list):
         return ""
     for plugin in plugins:
-        if not isinstance(plugin, dict) or plugin.get("name") != "SRD_GameUpgrade":
+        if not isinstance(plugin, dict) or not plugin.get("status", True):
             continue
+        name = str(plugin.get("name") or "")
         params = plugin.get("parameters") or {}
-        for key in ("Game Resolution", "Screen Resolution"):
-            value = params.get(key)
-            if isinstance(value, str) and value.strip():
-                try:
-                    value = json.loads(value)
-                except ValueError:
+        if name == "SRD_GameUpgrade":
+            for key in ("Game Resolution", "Screen Resolution"):
+                value = params.get(key)
+                if isinstance(value, str) and value.strip():
+                    try:
+                        value = json.loads(value)
+                    except ValueError:
+                        continue
+                if not isinstance(value, dict):
                     continue
-            if not isinstance(value, dict):
-                continue
-            size = _size(f"{value.get('Width')}x{value.get('Height')}")
+                size = _size(f"{value.get('Width')}x{value.get('Height')}")
+                if size:
+                    return f"{size[0]}x{size[1]}"
+        elif name in ("Community_Basic", "YEP_CoreEngine"):
+            w = params.get("screenWidth") or params.get("Screen Width")
+            h = params.get("screenHeight") or params.get("Screen Height")
+            size = _size(f"{w}x{h}")
             if size:
                 return f"{size[0]}x{size[1]}"
+    return ""
+
+
+def _rpgmaker_system_resolution(file):
+    try:
+        with open(file, encoding="utf-8-sig", errors="replace") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    adv = data.get("advanced") if isinstance(data, dict) else None
+    if not isinstance(adv, dict):
+        return ""
+    size = _size(f"{adv.get('screenWidth')}x{adv.get('screenHeight')}")
+    return f"{size[0]}x{size[1]}" if size else ""
+
+
+def _renpy_resolution(game_dir):
+    gui_rpy = os.path.join(game_dir, "gui.rpy")
+    try:
+        with open(gui_rpy, encoding="utf-8-sig", errors="replace") as f:
+            text = f.read(32768)
+        m = re.search(r"gui\.init\s*\(\s*(\d+)\s*,\s*(\d+)", text)
+        if m:
+            size = _size(f"{m.group(1)}x{m.group(2)}")
+            if size:
+                return f"{size[0]}x{size[1]}"
+    except OSError:
+        pass
+    opt_rpy = os.path.join(game_dir, "options.rpy")
+    try:
+        with open(opt_rpy, encoding="utf-8-sig", errors="replace") as f:
+            text = f.read(32768)
+        mw = re.search(r"config\.screen_width\s*=\s*(\d+)", text)
+        mh = re.search(r"config\.screen_height\s*=\s*(\d+)", text)
+        if mw and mh:
+            size = _size(f"{mw.group(1)}x{mh.group(1)}")
+            if size:
+                return f"{size[0]}x{size[1]}"
+    except OSError:
+        pass
+    return ""
+
+
+def _kirikiri_resolution(root):
+    for sub in ("", "system", "data/system"):
+        cfg = os.path.join(root, sub, "Config.tjs")
+        if not os.path.isfile(cfg):
+            continue
+        try:
+            with open(cfg, encoding="cp932", errors="replace") as f:
+                text = f.read(32768)
+            mw = re.search(r";\s*scWidth\s*=\s*(\d+)", text)
+            mh = re.search(r";\s*scHeight\s*=\s*(\d+)", text)
+            if mw and mh:
+                size = _size(f"{mw.group(1)}x{mh.group(1)}")
+                if size:
+                    return f"{size[0]}x{size[1]}"
+        except OSError:
+            continue
     return ""
 
 
@@ -216,7 +338,7 @@ def _package_resolution(file):
 
 
 def profile(gid):
-    """The full profile for a game, with `render`/`output` resolved."""
+    """The full profile for a game, with `render`/`output` resolved dynamically."""
     game = store.load_games().get(gid) or {}
     saved = load().get(gid) or {}
     path = game.get("path", "")
@@ -224,10 +346,22 @@ def profile(gid):
     mon = monitor_size()
     detected = system.detect(path) if path else None
     base = engine_base(path, runner)
+    base_sz = _size(base)
+    render_set = bool(saved.get("render_set")) and bool(_size(saved.get("render")))
+    if render_set:
+        render = saved["render"]
+        render_source = "manual"
+    elif base_sz and (base_sz[0] < mon[0] or base_sz[1] < mon[1]):
+        render = base
+        render_source = "engine"
+    else:
+        render = default_render(mon)
+        render_source = "auto"
     return {
-        "render": saved.get("render") or base or default_render(mon),
-        "render_set": bool(saved.get("render_set")),
-        "output": saved.get("output") or f"{mon[0]}x{mon[1]}",
+        "render": render,
+        "render_set": render_set,
+        "render_source": render_source,
+        "output": f"{mon[0]}x{mon[1]}",
         "filter": normalize_filter(saved.get("filter")),
         "observed_input": saved.get("observed_input", ""),
         "observed_cnn": saved.get("observed_cnn", ""),
@@ -254,7 +388,10 @@ def recommend(prof, mon=None):
             note = f"2x lands exactly on {mon_size}"
         elif max(ratios) > 1:
             verdict, scale = "downscale", max(ratios)
-            note = f"reducing {scale:.2f}x: set the game to {default_render(mon)} for an exact 2x"
+            if prof.get("engine_base"):
+                note = f"2x supersampling ({cnn[0]}x{cnn[1]} -> {mon_size}) from native {inp[0]}x{inp[1]}"
+            else:
+                note = f"reducing {scale:.2f}x: set the game to {default_render(mon)} for an exact 2x"
         else:
             verdict, scale = "upscale", min(ratios)
             note = f"stretching {1 / scale:.2f}x after the network"

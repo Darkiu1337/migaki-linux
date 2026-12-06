@@ -9,7 +9,7 @@
 # Options:
 #   --variant NAME                       Restore strength (S|M|L|Soft_S|Soft_M|Soft_L|VL|UL|Soft_VL|Soft_UL)
 #                                        or a Clear 3D preset (Clear|Clear_Vivid|Clear_AA)
-#   --fps N|off          DXVK frame cap (default: 60; off disables)
+#   --fps N|off          DXVK frame cap (default: off)
 #   --prefix DIR         Wine prefix (default: shared project prefix, see --prefix-mode)
 #   --prefix-mode shared|game  shared ~/.local/share/migaki/prefixes/default
 #                        versus per-game prefixes/<gameid> (default: shared)
@@ -41,7 +41,7 @@ source "$SCRIPT_DIR/migaki-lib.sh"
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
 VARIANT="L"
-FPS="60"
+FPS="off"
 HUD=0
 PREFIX_FLAG=""
 PROTON_FLAG=""

@@ -119,8 +119,8 @@ cp -a "$SHADERS/." "$SOURCE/src/shaders/"
 note "copied CuNNy shaders into src/shaders/"
 
 # --- 5. gamescope patches -------------------------------------------------
-for p in "$PATCHES"/0002-*.patch; do
-  [ -f "$p" ] || die "missing patch $(basename "$p")"
+for p in "$PATCHES"/000[2-9]-*.patch; do
+  [ -f "$p" ] || continue
   git apply --3way "$p" || die "failed to apply $(basename "$p")"
   note "applied $(basename "$p")"
 done

@@ -239,19 +239,7 @@ def _upscale_show(args):
 def _upscale_render(args):
     from . import upscale
     prof = upscale.profile(args.gid)
-    games = upscale.load()
-    entry = games.get(args.gid) or {}
-    changed = False
-    for field in ("render", "output"):
-        if not entry.get(field):
-            entry[field] = prof[field]
-            changed = True
-    if changed:
-        entry.setdefault("filter", prof["filter"])
-        entry.setdefault("engine", prof["engine"])
-        games[args.gid] = entry
-        upscale.save(games)
-    print(f"{entry['render']} {entry['output']}")
+    print(f"{prof['render']} {prof['output']}")
     return 0
 
 
@@ -487,7 +475,7 @@ def build_parser():
     p.add_argument("--path", required=True)
     p.add_argument("--variant", default="L")
     p.add_argument("--gpu", default="auto (discrete GPU preferred)")
-    p.add_argument("--fps", default="60")
+    p.add_argument("--fps", default="off")
     p.add_argument("--hud", default="0")
     p.add_argument("--prefix-mode", default="shared")
     p.add_argument("--lang", default="")

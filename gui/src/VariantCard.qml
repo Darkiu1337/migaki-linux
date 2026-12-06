@@ -20,17 +20,19 @@ Rectangle {
     radius: Math.min(5, theme.radius)
     color: selected
            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
-           : (hoverHandler.hovered ? theme.surfaceRaised : theme.surface)
+           : (cardMouse.containsMouse ? theme.surfaceRaised : theme.surface)
     border.width: selected ? 1.5 : 1
     border.color: selected ? theme.accent : theme.border
 
     Behavior on color { ColorAnimation { duration: 60 } }
 
-    HoverHandler {
-        id: hoverHandler
+    MouseArea {
+        id: cardMouse
+        anchors.fill: parent
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        onClicked: card.clicked()
     }
-    TapHandler { onTapped: card.clicked() }
 
     ColumnLayout {
         id: contentCol
