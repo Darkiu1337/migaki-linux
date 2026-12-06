@@ -241,13 +241,16 @@ ApplicationWindow {
                                 cacheBuffer: 240
                                 model: backend.games
 
+                                contentWidth: width - gameListSb.gutter
+                                ScrollBar.vertical: AppScrollBar { id: gameListSb }
+
                                 delegate: Item {
                                     id: rowDelegate
                                     required property var modelData
                                     required property int index
                                     readonly property bool isSelected: modelData.gid === backend.selectedGid
 
-                                    width: ListView.view.width
+                                    width: ListView.view.width - gameListSb.gutter
                                     height: 60
 
                                     HoverHandler {
@@ -774,11 +777,11 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                     Layout.fillHeight: true
                                                     visible: win.curGame.shaders !== "0"
-                                                    contentWidth: width
+                                                    contentWidth: width - shaderSb.gutter
                                                     contentHeight: variantCol.implicitHeight + 4
                                                     clip: true
                                                     boundsBehavior: Flickable.StopAtBounds
-                                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                                    ScrollBar.vertical: AppScrollBar { id: shaderSb }
 
                                                     ColumnLayout {
                                                         id: variantCol
@@ -986,11 +989,11 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                     Layout.fillHeight: true
                                                     visible: win.curGame.upscale === "1"
-                                                    contentWidth: width
+                                                    contentWidth: width - upSb.gutter
                                                     contentHeight: upOptCol.implicitHeight + 4
                                                     clip: true
                                                     boundsBehavior: Flickable.StopAtBounds
-                                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                                    ScrollBar.vertical: AppScrollBar { id: upSb }
 
                                                     ColumnLayout {
                                                         id: upOptCol
@@ -1491,11 +1494,11 @@ ApplicationWindow {
                             Item {
                                 Flickable {
                                     anchors.fill: parent
-                                    contentWidth: width
+                                    contentWidth: width - toolsSb.gutter
                                     contentHeight: toolsPane.implicitHeight + 28
                                     clip: true
                                     boundsBehavior: Flickable.StopAtBounds
-                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                    ScrollBar.vertical: AppScrollBar { id: toolsSb }
 
                                     RunnerToolsPane {
                                         id: toolsPane
@@ -1518,11 +1521,11 @@ ApplicationWindow {
                             Item {
                                 Flickable {
                                     anchors.fill: parent
-                                    contentWidth: width
+                                    contentWidth: width - sysSb.gutter
                                     contentHeight: sysCol.implicitHeight + 28
                                     clip: true
                                     boundsBehavior: Flickable.StopAtBounds
-                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                    ScrollBar.vertical: AppScrollBar { id: sysSb }
 
                                     ColumnLayout {
                                         id: sysCol

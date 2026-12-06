@@ -85,11 +85,11 @@ Dialog {
         Flickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            contentWidth: width
+            contentWidth: width - unrenSb.gutter
             contentHeight: contentCol.implicitHeight + 6
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar { id: unrenSb }
 
             ColumnLayout {
                 id: contentCol

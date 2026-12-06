@@ -3,6 +3,7 @@
   <qresource prefix="/">
     <file>Main.qml</file>
     <file>AppButton.qml</file>
+    <file>AppScrollBar.qml</file>
     <file>AppSwitch.qml</file>
     <file>VariantCard.qml</file>
     <file>RunnerToolsPane.qml</file>

@@ -354,11 +354,11 @@ Dialog {
             // TAB 0: Quick & Battle
             // -----------------------------------------------------------------
             Flickable {
-                contentWidth: width
+                contentWidth: width - tab0Sb.gutter
                 contentHeight: tab0Col.implicitHeight + 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: AppScrollBar { id: tab0Sb }
 
                 ColumnLayout {
                     id: tab0Col
@@ -825,11 +825,11 @@ Dialog {
             // TAB 1: Party, Gold, Roster & Skill Editor
             // -----------------------------------------------------------------
             Flickable {
-                contentWidth: width
+                contentWidth: width - tab1Sb.gutter
                 contentHeight: tab1Col.implicitHeight + 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: AppScrollBar { id: tab1Sb }
 
                 ColumnLayout {
                     id: tab1Col

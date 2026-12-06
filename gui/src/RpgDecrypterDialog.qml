@@ -241,12 +241,13 @@ Dialog {
                         clip: true
                         spacing: 4
                         model: root.filteredFolders()
+                        ScrollBar.vertical: AppScrollBar { id: decFoldersSb }
 
                         delegate: Rectangle {
                             id: folderRowCard
                             required property var modelData
                             readonly property bool rowChecked: Boolean(root.selectedMap[modelData.path])
-                            width: ListView.view.width
+                            width: ListView.view.width - decFoldersSb.gutter
                             height: 32
                             radius: Math.min(4, theme.radius)
                             color: rowChecked
