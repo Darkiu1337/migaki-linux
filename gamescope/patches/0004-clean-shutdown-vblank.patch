@@ -1,0 +1,115 @@
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 1111111..2222222 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -3009,25 +3009,42 @@ bool acquire_next_image( void )
+ 
+ static std::atomic<uint64_t> g_currentPresentWaitId = {0u};
++static std::atomic<bool> g_bPresentWaitShutdown = {false};
+ static std::mutex present_wait_lock;
++static std::thread g_presentWaitThread;
++
++void vulkan_shutdown_present_wait( void )
++{
++	g_bPresentWaitShutdown.store( true );
++	g_currentPresentWaitId.store( UINT64_MAX );
++	g_currentPresentWaitId.notify_all();
++	if ( g_presentWaitThread.joinable() )
++		g_presentWaitThread.join();
++}
+ 
+ extern void mangoapp_output_update( uint64_t vblanktime );
+ static void present_wait_thread_func( void )
+ {
+ 	uint64_t present_wait_id = 0;
+ 
+-	while (true)
++	while ( !g_bPresentWaitShutdown.load() )
+ 	{
+ 		g_currentPresentWaitId.wait(present_wait_id);
++		if ( g_bPresentWaitShutdown.load() )
++			break;
+ 
+ 		// Lock to make sure swapchain destruction is waited on and that
+ 		// it's for this swapchain.
+ 		{
+ 			std::unique_lock lock(present_wait_lock);
+ 			present_wait_id = g_currentPresentWaitId.load();
++			if ( g_bPresentWaitShutdown.load() )
++				break;
+ 
+ 			if (present_wait_id != 0)
+ 			{
+ 				g_device.vk.WaitForPresentKHR( g_device.device(), g_output.swapChain, present_wait_id, 1'000'000'000lu );
++				if ( g_bPresentWaitShutdown.load() )
++					break;
+ 				uint64_t vblanktime = get_time_in_nanos();
+ 				GetVBlankTimer().MarkVBlank( vblanktime, true );
+ 				mangoapp_output_update( vblanktime );
+@@ -3676,8 +3691,8 @@ bool vulkan_init( VkInstance instance, VkSurfaceKHR surface )
+ 
+ 	if ( GetBackend()->UsesVulkanSwapchain() )
+ 	{
+-		std::thread present_wait_thread( present_wait_thread_func );
+-		present_wait_thread.detach();
++		g_bPresentWaitShutdown.store( false );
++		g_presentWaitThread = std::thread( present_wait_thread_func );
+ 	}
+ 
+ 	s_bInitted = true;
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 1111111..2222222 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -403,6 +403,7 @@ struct FrameInfo_t
+ VkInstance vulkan_get_instance(void);
+ bool vulkan_init(VkInstance instance, VkSurfaceKHR surface);
+ bool vulkan_init_formats(void);
+ bool vulkan_make_output();
++void vulkan_shutdown_present_wait(void);
+ 
+ gamescope::OwningRc<CVulkanTexture> vulkan_create_texture_from_dmabuf( struct wlr_dmabuf_attributes *pDMA, gamescope::OwningRc<gamescope::IBackendFb> pBackendFb );
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 1111111..2222222 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -6567,6 +6567,7 @@ steamcompmgr_exit(void)
+ 
+ 	g_VirtualConnectorFocuses.clear();
+ 
++    vulkan_shutdown_present_wait();
+     gamescope::IBackend::Set( nullptr );
+ 
+     wlserver_lock();
+diff --git a/src/vblankmanager.cpp b/src/vblankmanager.cpp
+index 1111111..2222222 100644
+--- a/src/vblankmanager.cpp
++++ b/src/vblankmanager.cpp
+@@ -95,12 +95,15 @@ namespace gamescope
+ 
+ 	VBlankScheduleTime CVBlankTimer::CalcNextWakeupTime( bool bPreemptive )
+ 	{
+-		const GamescopeScreenType eScreenType = GetBackend()->GetScreenType();
++		IBackend *pBackend = GetBackend();
++		if ( !pBackend )
++			return VBlankScheduleTime{};
++		const GamescopeScreenType eScreenType = pBackend->GetScreenType();
+ 
+ 		const int nRefreshRate = GetRefresh();
+ 		const uint64_t ulRefreshInterval = mHzToRefreshCycle( nRefreshRate );
+ 
+-		bool bVRR = GetBackend()->GetCurrentConnector() && GetBackend()->GetCurrentConnector()->IsVRRActive();
++		bool bVRR = pBackend->GetCurrentConnector() && pBackend->GetCurrentConnector()->IsVRRActive();
+ 		uint64_t ulOffset = 0;
+ 		if ( !bVRR )
+ 		{
+@@ -226,6 +229,9 @@ namespace gamescope
+ 	void CVBlankTimer::ArmNextVBlank( bool bPreemptive )
+ 	{
+ 		std::unique_lock lock( m_ScheduleMutex );
++
++		if ( !m_bRunning || !GetBackend() )
++			return;
+ 
+ 		// If we're pre-emptively re-arming, don't
+ 		// do anything if we are already armed.
