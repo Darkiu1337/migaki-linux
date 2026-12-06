@@ -45,27 +45,32 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 7
+            spacing: 6
 
-            Rectangle {
-                implicitWidth: badgeLbl.implicitWidth + 10
-                implicitHeight: 18
-                radius: Math.min(3, theme.radius)
-                color: badge === "SOFT"
-                       ? Qt.rgba(theme.colors.cyan.r, theme.colors.cyan.g, theme.colors.cyan.b, 0.18)
-                       : badge === "3D"
-                         ? Qt.rgba(theme.colors.magenta.r, theme.colors.magenta.g, theme.colors.magenta.b, 0.18)
-                         : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+            Repeater {
+                model: card.badge === "SOFT" ? ["CNN", "SOFT"] : [card.badge]
 
-                Label {
-                    id: badgeLbl
-                    anchors.centerIn: parent
-                    text: card.badge
-                    font.pixelSize: Math.max(9, theme.textSize - 3)
-                    font.bold: true
-                    color: badge === "SOFT"
-                           ? theme.colors.cyan
-                           : badge === "3D" ? theme.colors.magenta : theme.accent
+                Rectangle {
+                    required property string modelData
+                    implicitWidth: badgeLbl.implicitWidth + 10
+                    implicitHeight: 18
+                    radius: Math.min(3, theme.radius)
+                    color: modelData === "SOFT"
+                           ? Qt.rgba(theme.colors.cyan.r, theme.colors.cyan.g, theme.colors.cyan.b, 0.18)
+                           : modelData === "3D"
+                             ? Qt.rgba(theme.colors.magenta.r, theme.colors.magenta.g, theme.colors.magenta.b, 0.18)
+                             : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+
+                    Label {
+                        id: badgeLbl
+                        anchors.centerIn: parent
+                        text: modelData
+                        font.pixelSize: Math.max(9, theme.textSize - 3)
+                        font.bold: true
+                        color: modelData === "SOFT"
+                               ? theme.colors.cyan
+                               : modelData === "3D" ? theme.colors.magenta : theme.accent
+                    }
                 }
             }
 
