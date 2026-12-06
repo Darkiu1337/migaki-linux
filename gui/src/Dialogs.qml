@@ -183,7 +183,7 @@ Item {
                 }
                 RowLayout {
                     spacing: 8
-                    Label { text: qsTr("2x Upscale"); font.pixelSize: theme.textSize; color: theme.foreground }
+                    Label { text: qsTr("Upscale"); font.pixelSize: theme.textSize; color: theme.foreground }
                     AppSwitch {
                         checked: backend.addDraft.upscale === "1"
                         onToggled: function(val) { backend.setAddDraftField("upscale", val ? "1" : "0") }
@@ -352,11 +352,11 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                Label { text: qsTr("2x Upscaler (gamescope)"); font.bold: true; font.pixelSize: theme.textSize; color: theme.foreground }
+                Label { text: qsTr("Upscaler"); font.bold: true; font.pixelSize: theme.textSize; color: theme.foreground }
                 Label {
                     text: backend.gamescopeInstalled
-                          ? qsTr("Installed (runtime/gamescope)")
-                          : qsTr("Not installed — run ./install.sh to build gamescope + CuNNy")
+                          ? qsTr("Installed")
+                          : qsTr("Not installed — run ./install.sh")
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
                     font.pixelSize: theme.textSize - 1

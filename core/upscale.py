@@ -31,17 +31,29 @@ DEFAULT_MONITOR = (1920, 1080)
 
 # What the packaged gamescope can run (`-F`). `cunny` stays the default (4x16-NVL).
 FILTERS = (
-    ("cunny", "CuNNy 4x16-NVL (Balanced)"),
     ("cunny-4x12", "CuNNy 4x12-NVL (Light)"),
+    ("cunny", "CuNNy 4x16-NVL (Balanced)"),
     ("cunny-4x24", "CuNNy 4x24-NVL (Sharp)"),
     ("cunny-8x32", "CuNNy 8x32-NVL (Ultra)"),
-    ("anime4k", "Anime4K 2x CNN UL"),
+    ("anime4k", "Anime4K CNN UL"),
     ("fsr", "AMD FSR 1.0"),
     ("nis", "NVIDIA Image Scaling"),
+    ("pixel", "Pixel (Integer)"),
     ("linear", "Bilinear"),
     ("nearest", "Nearest Neighbor"),
-    ("pixel", "Pixel (Integer)"),
 )
+FILTER_FAMILIES = {
+    "cunny-4x12": "cunny",
+    "cunny": "cunny",
+    "cunny-4x24": "cunny",
+    "cunny-8x32": "cunny",
+    "anime4k": "anime4k",
+    "fsr": "spatial",
+    "nis": "spatial",
+    "pixel": "classic",
+    "linear": "classic",
+    "nearest": "classic",
+}
 FILTER_NAMES = tuple(name for name, _ in FILTERS)
 FILTER_LABELS = dict(FILTERS)
 DEFAULT_FILTER = "cunny"

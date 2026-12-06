@@ -165,7 +165,10 @@ def _variants(args):
     from . import system, upscale
     _jprint({
         "variants": system.variant_catalog(),
-        "upscale_filters": [{"value": v, "label": lbl} for v, lbl in upscale.FILTERS],
+        "upscale_filters": [
+            {"value": v, "label": lbl, "family": upscale.FILTER_FAMILIES.get(v, "other")}
+            for v, lbl in upscale.FILTERS
+        ],
     })
     return 0
 

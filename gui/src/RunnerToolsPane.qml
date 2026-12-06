@@ -770,7 +770,7 @@ ColumnLayout {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Routes OpenGL titles onto Vulkan so vkBasalt can filter them.")
+                        text: qsTr("Routes OpenGL titles onto Vulkan for shader filtering.")
                         wrapMode: Text.Wrap
                         font.pixelSize: theme.textSize - 2
                         color: theme.muted

@@ -212,16 +212,16 @@ void Backend::loadCatalogDefaults() {
         QVariantMap{{"id", "Clear_AA"}, {"family", "clear"}, {"badge", "3D"}, {"tier", "AA + Sharp"}, {"res", "Native 3D"}, {"cost", 3}, {"note", "3D: SMAA anti-aliasing followed by CAS sharpening."}},
     };
     m_upscaleFilters = {
-        QVariantMap{{"value", "cunny"}, {"label", "CuNNy 4x16-NVL (Balanced)"}},
-        QVariantMap{{"value", "cunny-4x12"}, {"label", "CuNNy 4x12-NVL (Light)"}},
-        QVariantMap{{"value", "cunny-4x24"}, {"label", "CuNNy 4x24-NVL (Sharp)"}},
-        QVariantMap{{"value", "cunny-8x32"}, {"label", "CuNNy 8x32-NVL (Ultra)"}},
-        QVariantMap{{"value", "anime4k"}, {"label", "Anime4K 2x CNN UL"}},
-        QVariantMap{{"value", "fsr"}, {"label", "AMD FSR 1.0"}},
-        QVariantMap{{"value", "nis"}, {"label", "NVIDIA Image Scaling"}},
-        QVariantMap{{"value", "linear"}, {"label", "Bilinear"}},
-        QVariantMap{{"value", "nearest"}, {"label", "Nearest Neighbor"}},
-        QVariantMap{{"value", "pixel"}, {"label", "Pixel (Integer)"}},
+        QVariantMap{{"value", "cunny-4x12"}, {"label", "CuNNy 4x12-NVL (Light)"}, {"family", "cunny"}},
+        QVariantMap{{"value", "cunny"}, {"label", "CuNNy 4x16-NVL (Balanced)"}, {"family", "cunny"}},
+        QVariantMap{{"value", "cunny-4x24"}, {"label", "CuNNy 4x24-NVL (Sharp)"}, {"family", "cunny"}},
+        QVariantMap{{"value", "cunny-8x32"}, {"label", "CuNNy 8x32-NVL (Ultra)"}, {"family", "cunny"}},
+        QVariantMap{{"value", "anime4k"}, {"label", "Anime4K CNN UL"}, {"family", "anime4k"}},
+        QVariantMap{{"value", "fsr"}, {"label", "AMD FSR 1.0"}, {"family", "spatial"}},
+        QVariantMap{{"value", "nis"}, {"label", "NVIDIA Image Scaling"}, {"family", "spatial"}},
+        QVariantMap{{"value", "pixel"}, {"label", "Pixel (Integer)"}, {"family", "classic"}},
+        QVariantMap{{"value", "linear"}, {"label", "Bilinear"}, {"family", "classic"}},
+        QVariantMap{{"value", "nearest"}, {"label", "Nearest Neighbor"}, {"family", "classic"}},
     };
 }
 
@@ -320,13 +320,22 @@ QVariantList Backend::games() const {
         const QString variant = g.value("variant").toString("L");
         const bool translateOn = g.value("translate").toObject().value("enabled").toString("0") == "1";
 
+        auto upscaleTag = [](const QString &flt) -> QString {
+            if (flt.startsWith("cunny")) return "CuNNy";
+            if (flt == "anime4k") return "Anime4K";
+            if (flt == "pixel") return "Pixel";
+            if (flt == "linear") return "Bilinear";
+            if (flt == "nearest") return "Nearest";
+            return flt.toUpper();
+        };
+
         QString modeTag;
         if (upscaleOn && shadersOn) {
             const QString flt = m_upscale.value(gid).toObject().value("filter").toString("cunny");
-            modeTag = variant + " + " + (flt.startsWith("cunny") ? "CuNNy 2x" : flt.toUpper() + " 2x");
+            modeTag = variant + " + " + upscaleTag(flt);
         } else if (upscaleOn) {
             const QString flt = m_upscale.value(gid).toObject().value("filter").toString("cunny");
-            modeTag = flt.startsWith("cunny") ? "CuNNy 2x" : flt.toUpper() + " 2x";
+            modeTag = upscaleTag(flt);
         } else if (!shadersOn) {
             modeTag = tr("Off");
         } else {
@@ -401,7 +410,7 @@ QVariantMap Backend::selectedGame() const {
         up.insert("observed_input", saved.value("observed_input").toString());
         up.insert("observed_cnn", saved.value("observed_cnn").toString());
         up.insert("note", saved.value("updated").toString().isEmpty()
-                              ? tr("Launch once with 2x upscale enabled to measure.")
+                              ? tr("Launch once with upscale enabled to measure.")
                               : QString());
     }
     m.insert("upscale_profile", up);
@@ -1750,13 +1759,13 @@ void Backend::loadDemoData() {
         {"filter", "cunny"}, {"render", "960x540"}, {"render_set", false},
         {"output", "1920x1080"}, {"verdict", "exact"},
         {"observed_input", "960x540"}, {"observed_cnn", "1920x1080"},
-        {"note", "2x lands exactly on 1920x1080"}, {"gamescope_installed", true},
+        {"note", "Output matches 1920x1080"}, {"gamescope_installed", true},
     });
     m_upscaleProfiles.insert("white-album-tale", QVariantMap{
         {"filter", "cunny-4x24"}, {"render", "960x540"}, {"render_set", false},
         {"output", "1920x1080"}, {"verdict", "exact"},
         {"observed_input", "960x540"}, {"observed_cnn", "1920x1080"},
-        {"note", "2x lands exactly on 1920x1080"}, {"gamescope_installed", true},
+        {"note", "Output matches 1920x1080"}, {"gamescope_installed", true},
     });
 
     m_selectedGid = "village-chronicle-mv";

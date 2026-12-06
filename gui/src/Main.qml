@@ -21,8 +21,21 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     // 0: Visuals, 1: Runner Tools, 2: System & Translation, 3: Logs
     property int activeTab: 0
-    // "all" | "cnn" | "soft" | "clear"
-    property string variantFilter: "all"
+    // Expanded family dropdown state (maps family key -> bool)
+    property var openShaderFamilies: ({})
+    property var openUpscaleFamilies: ({})
+
+    function toggleShaderFamily(fam) {
+        const next = Object.assign({}, openShaderFamilies)
+        next[fam] = !next[fam]
+        openShaderFamilies = next
+    }
+
+    function toggleUpscaleFamily(fam) {
+        const next = Object.assign({}, openUpscaleFamilies)
+        next[fam] = !next[fam]
+        openUpscaleFamilies = next
+    }
 
     readonly property bool textInputFocused: {
         const item = win.activeFocusItem
@@ -547,7 +560,7 @@ ApplicationWindow {
 
                             Repeater {
                                 model: [
-                                    { idx: 0, title: qsTr("Visuals & Upscale") },
+                                    { idx: 0, title: qsTr("Shaders & Upscale") },
                                     { idx: 1, title: qsTr("Runner Tools") },
                                     { idx: 2, title: qsTr("System & Translation") },
                                     { idx: 3, title: qsTr("Logs & Command") }
@@ -606,23 +619,104 @@ ApplicationWindow {
                                 readonly property bool upscaleOn: win.curGame.upscale === "1"
                                 readonly property var upProf: win.curGame.upscale_profile || ({})
 
+                                function groupByFamily(list) {
+                                    const order = []
+                                    const byFam = {}
+                                    const arr = list || []
+                                    for (let i = 0; i < arr.length; ++i) {
+                                        const item = arr[i]
+                                        const fam = (item && item.family) ? String(item.family) : "other"
+                                        if (!byFam[fam]) {
+                                            byFam[fam] = []
+                                            order.push(fam)
+                                        }
+                                        byFam[fam].push(item)
+                                    }
+                                    const out = []
+                                    for (let j = 0; j < order.length; ++j) {
+                                        out.push({ family: order[j], items: byFam[order[j]] })
+                                    }
+                                    return out
+                                }
+
+                                function prettyFamilyKey(fam) {
+                                    const s = String(fam || "").replace(/[_-]+/g, " ").trim()
+                                    return s ? (s.charAt(0).toUpperCase() + s.slice(1)) : qsTr("Other")
+                                }
+
+                                function shaderFamilyLabel(fam) {
+                                    void translator.language
+                                    switch (fam) {
+                                    case "cnn": return qsTr("Anime4K Restore")
+                                    case "soft": return qsTr("Anime4K Soft")
+                                    case "clear": return qsTr("3D")
+                                    default: return prettyFamilyKey(fam)
+                                    }
+                                }
+
+                                function upscaleFamilyLabel(fam) {
+                                    void translator.language
+                                    switch (fam) {
+                                    case "cunny": return "CuNNy"
+                                    case "anime4k": return "Anime4K"
+                                    case "spatial": return qsTr("Spatial")
+                                    case "classic": return qsTr("Classic")
+                                    default: return prettyFamilyKey(fam)
+                                    }
+                                }
+
+                                function localizedUpscaleOption(val, fallback) {
+                                    void translator.language
+                                    switch (val) {
+                                    case "cunny-4x12": return qsTr("4x12-NVL (Light)")
+                                    case "cunny": return qsTr("4x16-NVL (Balanced)")
+                                    case "cunny-4x24": return qsTr("4x24-NVL (Sharp)")
+                                    case "cunny-8x32": return qsTr("8x32-NVL (Ultra)")
+                                    case "anime4k": return "CNN UL"
+                                    case "linear": return qsTr("Bilinear")
+                                    case "nearest": return qsTr("Nearest Neighbor")
+                                    case "pixel": return qsTr("Pixel (Integer)")
+                                    default: return fallback || val
+                                    }
+                                }
+
+                                function shortUpscaleBadge(val, fallback) {
+                                    void translator.language
+                                    switch (val) {
+                                    case "cunny-4x12": return "4x12"
+                                    case "cunny": return "4x16"
+                                    case "cunny-4x24": return "4x24"
+                                    case "cunny-8x32": return "8x32"
+                                    case "anime4k": return "CNN UL"
+                                    case "fsr": return "FSR 1.0"
+                                    case "nis": return "NIS"
+                                    case "pixel": return qsTr("Pixel")
+                                    case "linear": return qsTr("Bilinear")
+                                    case "nearest": return qsTr("Nearest")
+                                    default: return fallback || val
+                                    }
+                                }
+
+                                readonly property var shaderGroups: groupByFamily(backend.variants)
+                                readonly property var upscaleGroups: groupByFamily(backend.upscaleFilters)
+
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 14
                                     spacing: 10
 
-                                    // --- Split Row: Shaders (left) | 2x Upscale (right) ---
+                                    // --- Split Row: Shaders (left) | Upscale (right) ---
                                     RowLayout {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         spacing: 10
 
-                                        // LEFT HALF: Shaders (vkBasalt)
+                                        // LEFT HALF: Shaders
                                         Rectangle {
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
                                             Layout.preferredWidth: visTab.shadersOn
-                                                                   ? (visTab.upscaleOn ? 54 : 70)
+                                                                   ? (visTab.upscaleOn ? 52 : 70)
                                                                    : (visTab.upscaleOn ? 30 : 50)
                                             radius: theme.radius
                                             color: theme.surface
@@ -639,22 +733,12 @@ ApplicationWindow {
                                                 RowLayout {
                                                     Layout.fillWidth: true
                                                     spacing: 8
-                                                    ColumnLayout {
+                                                    Label {
+                                                        text: qsTr("Shaders")
+                                                        font.pixelSize: theme.textSize
+                                                        font.bold: true
+                                                        color: theme.foreground
                                                         Layout.fillWidth: true
-                                                        spacing: 1
-                                                        Label {
-                                                            text: qsTr("Shaders (vkBasalt)")
-                                                            font.pixelSize: theme.textSize
-                                                            font.bold: true
-                                                            color: theme.foreground
-                                                        }
-                                                        Label {
-                                                            text: qsTr("Anime4K Restore / 3D Clear")
-                                                            font.pixelSize: theme.textSize - 2
-                                                            color: theme.muted
-                                                            elide: Text.ElideRight
-                                                            Layout.fillWidth: true
-                                                        }
                                                     }
                                                     AppSwitch {
                                                         objectName: "shadersSwitch"
@@ -665,47 +749,7 @@ ApplicationWindow {
                                                     }
                                                 }
 
-                                                // Filter pills (only when Shaders is On)
-                                                RowLayout {
-                                                    Layout.fillWidth: true
-                                                    visible: win.curGame.shaders !== "0"
-                                                    spacing: 5
-                                                    Repeater {
-                                                        model: [
-                                                            { id: "all", label: qsTr("All") },
-                                                            { id: "cnn", label: "CNN" },
-                                                            { id: "soft", label: qsTr("Soft") },
-                                                            { id: "clear", label: qsTr("3D Clear") }
-                                                        ]
-                                                        Rectangle {
-                                                            required property var modelData
-                                                            readonly property bool sel: win.variantFilter === modelData.id
-                                                            implicitWidth: fLbl.implicitWidth + 14
-                                                            implicitHeight: 24
-                                                            radius: Math.min(3, theme.radius)
-                                                            color: sel ? theme.accent : theme.background
-                                                            border.width: 1
-                                                            border.color: sel ? theme.accent : theme.border
-                                                            Behavior on color { ColorAnimation { duration: 60 } }
-                                                            MouseArea {
-                                                                anchors.fill: parent
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: win.variantFilter = modelData.id
-                                                            }
-                                                            Label {
-                                                                id: fLbl
-                                                                anchors.centerIn: parent
-                                                                text: modelData.label
-                                                                font.pixelSize: theme.textSize - 2
-                                                                font.bold: sel
-                                                                color: sel ? theme.accentForeground : theme.foreground
-                                                            }
-                                                        }
-                                                    }
-                                                    Item { Layout.fillWidth: true }
-                                                }
-
-                                                // Scrollable shader preset list (when On)
+                                                // Scrollable shader family dropdowns (when On)
                                                 Flickable {
                                                     Layout.fillWidth: true
                                                     Layout.fillHeight: true
@@ -720,20 +764,126 @@ ApplicationWindow {
                                                         id: variantCol
                                                         width: parent.width
                                                         spacing: 6
+
                                                         Repeater {
-                                                            model: backend.variants
-                                                            VariantCard {
+                                                            model: visTab.shaderGroups
+
+                                                            Rectangle {
+                                                                id: shaderFamilyBox
                                                                 required property var modelData
+                                                                readonly property string famKey: modelData.family || ""
+                                                                readonly property var famItems: modelData.items || []
+                                                                readonly property bool isOpen: Boolean(win.openShaderFamilies[famKey])
+                                                                readonly property string activeVariant: win.curGame.variant || "L"
+                                                                readonly property bool containsActive: {
+                                                                    for (let i = 0; i < famItems.length; ++i) {
+                                                                        if (famItems[i].id === activeVariant)
+                                                                            return true
+                                                                    }
+                                                                    return false
+                                                                }
+
                                                                 Layout.fillWidth: true
-                                                                visible: win.variantFilter === "all" || win.variantFilter === modelData.family
-                                                                variantId: modelData.id || ""
-                                                                badge: modelData.badge || "CNN"
-                                                                tier: modelData.tier || ""
-                                                                resolution: modelData.res || ""
-                                                                cost: modelData.cost || 1
-                                                                note: modelData.note || ""
-                                                                selected: (win.curGame.variant || "L") === modelData.id
-                                                                onClicked: backend.updateField("variant", modelData.id)
+                                                                implicitHeight: sfCol.implicitHeight
+                                                                radius: Math.min(5, theme.radius)
+                                                                color: theme.background
+                                                                border.width: 1
+                                                                border.color: containsActive ? theme.accent : theme.border
+
+                                                                Behavior on border.color { ColorAnimation { duration: 60 } }
+
+                                                                ColumnLayout {
+                                                                    id: sfCol
+                                                                    width: parent.width
+                                                                    spacing: 0
+
+                                                                    Rectangle {
+                                                                        Layout.fillWidth: true
+                                                                        implicitHeight: 36
+                                                                        radius: Math.min(4, theme.radius)
+                                                                        color: sfHeaderMouse.containsMouse
+                                                                               ? theme.surfaceRaised
+                                                                               : "transparent"
+
+                                                                        MouseArea {
+                                                                            id: sfHeaderMouse
+                                                                            anchors.fill: parent
+                                                                            hoverEnabled: true
+                                                                            cursorShape: Qt.PointingHandCursor
+                                                                            onClicked: win.toggleShaderFamily(shaderFamilyBox.famKey)
+                                                                        }
+
+                                                                        RowLayout {
+                                                                            anchors.fill: parent
+                                                                            anchors.leftMargin: 10
+                                                                            anchors.rightMargin: 10
+                                                                            spacing: 8
+
+                                                                            Label {
+                                                                                text: shaderFamilyBox.isOpen ? "▾" : "▸"
+                                                                                font.pixelSize: theme.textSize - 1
+                                                                                color: shaderFamilyBox.containsActive ? theme.accent : theme.muted
+                                                                            }
+
+                                                                            Label {
+                                                                                text: visTab.shaderFamilyLabel(shaderFamilyBox.famKey)
+                                                                                font.pixelSize: theme.textSize - 1
+                                                                                font.bold: true
+                                                                                color: theme.foreground
+                                                                            }
+
+                                                                            Rectangle {
+                                                                                visible: shaderFamilyBox.containsActive
+                                                                                implicitWidth: sfActiveLbl.implicitWidth + 10
+                                                                                implicitHeight: 19
+                                                                                radius: Math.min(3, theme.radius)
+                                                                                color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+                                                                                Label {
+                                                                                    id: sfActiveLbl
+                                                                                    anchors.centerIn: parent
+                                                                                    text: shaderFamilyBox.activeVariant.replace(/_/g, " ")
+                                                                                    font.pixelSize: Math.max(9, theme.textSize - 3)
+                                                                                    font.bold: true
+                                                                                    color: theme.accent
+                                                                                }
+                                                                            }
+
+                                                                            Item { Layout.fillWidth: true }
+
+                                                                            Label {
+                                                                                text: String(shaderFamilyBox.famItems.length)
+                                                                                font.pixelSize: theme.textSize - 2
+                                                                                color: theme.muted
+                                                                            }
+                                                                        }
+                                                                    }
+
+                                                                    ColumnLayout {
+                                                                        Layout.fillWidth: true
+                                                                        Layout.leftMargin: 8
+                                                                        Layout.rightMargin: 8
+                                                                        Layout.topMargin: 2
+                                                                        Layout.bottomMargin: 8
+                                                                        visible: shaderFamilyBox.isOpen
+                                                                        spacing: 6
+
+                                                                        Repeater {
+                                                                            model: shaderFamilyBox.isOpen ? shaderFamilyBox.famItems : []
+                                                                            VariantCard {
+                                                                                required property var modelData
+                                                                                Layout.fillWidth: true
+                                                                                variantId: modelData.id || ""
+                                                                                badge: modelData.badge || "CNN"
+                                                                                tier: modelData.tier || ""
+                                                                                resolution: modelData.res || ""
+                                                                                cost: modelData.cost || 1
+                                                                                note: modelData.note || ""
+                                                                                selected: (win.curGame.variant || "L") === modelData.id
+                                                                                onClicked: backend.updateField("variant", modelData.id)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -754,12 +904,12 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        // RIGHT HALF: 2x Upscale (gamescope)
+                                        // RIGHT HALF: Upscale
                                         Rectangle {
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
                                             Layout.preferredWidth: visTab.upscaleOn
-                                                                   ? (visTab.shadersOn ? 46 : 70)
+                                                                   ? (visTab.shadersOn ? 48 : 70)
                                                                    : (visTab.shadersOn ? 30 : 50)
                                             radius: theme.radius
                                             color: theme.surface
@@ -778,22 +928,12 @@ ApplicationWindow {
                                                 RowLayout {
                                                     Layout.fillWidth: true
                                                     spacing: 8
-                                                    ColumnLayout {
+                                                    Label {
+                                                        text: qsTr("Upscale")
+                                                        font.pixelSize: theme.textSize
+                                                        font.bold: true
+                                                        color: theme.foreground
                                                         Layout.fillWidth: true
-                                                        spacing: 1
-                                                        Label {
-                                                            text: qsTr("2x Upscale (gamescope)")
-                                                            font.pixelSize: theme.textSize
-                                                            font.bold: true
-                                                            color: theme.foreground
-                                                        }
-                                                        Label {
-                                                            text: qsTr("CuNNy / Anime4K 2x")
-                                                            font.pixelSize: theme.textSize - 2
-                                                            color: theme.muted
-                                                            elide: Text.ElideRight
-                                                            Layout.fillWidth: true
-                                                        }
                                                     }
                                                     AppSwitch {
                                                         objectName: "upscaleSwitch"
@@ -819,7 +959,7 @@ ApplicationWindow {
                                                         wrapMode: Text.Wrap
                                                         color: theme.warning
                                                         font.pixelSize: theme.textSize - 2
-                                                        text: qsTr("Packaged gamescope not installed (runtime/gamescope). Run ./install.sh.")
+                                                        text: qsTr("Upscaler runtime not installed. Run ./install.sh.")
                                                     }
                                                 }
 
@@ -837,23 +977,10 @@ ApplicationWindow {
                                                     ColumnLayout {
                                                         id: upOptCol
                                                         width: parent.width
-                                                        spacing: 12
+                                                        spacing: 10
 
                                                         readonly property var prof: win.curGame.upscale_profile || ({})
-
-                                                        function localizedFilterLabel(val, fallback) {
-                                                            void translator.language
-                                                            switch (val) {
-                                                            case "cunny": return qsTr("CuNNy 4x16-NVL (Balanced)")
-                                                            case "cunny-4x12": return qsTr("CuNNy 4x12-NVL (Light)")
-                                                            case "cunny-4x24": return qsTr("CuNNy 4x24-NVL (Sharp)")
-                                                            case "cunny-8x32": return qsTr("CuNNy 8x32-NVL (Ultra)")
-                                                            case "linear": return qsTr("Bilinear")
-                                                            case "nearest": return qsTr("Nearest Neighbor")
-                                                            case "pixel": return qsTr("Pixel (Integer)")
-                                                            default: return fallback || val
-                                                            }
-                                                        }
+                                                        readonly property string activeFilter: prof.filter || "cunny"
 
                                                         function localizedVerdict(v) {
                                                             void translator.language
@@ -868,52 +995,179 @@ ApplicationWindow {
                                                         function localizedUpscaleNote(note) {
                                                             void translator.language
                                                             if (!note) return ""
-                                                            if (note === "Launch once with 2x upscale enabled to measure.")
-                                                                return qsTr("Launch once with 2x upscale enabled to measure.")
-                                                            const m = note.match(/^2x lands exactly on (.+)$/)
-                                                            if (m) return qsTr("2x lands exactly on %1").arg(m[1])
-                                                            return note
+                                                            if (note === "Launch once with upscale enabled to measure."
+                                                                || note === "Launch once with 2x upscale enabled to measure."
+                                                                || note === "not measured yet: launch once with 2x upscale enabled"
+                                                                || note === "not measured yet: launch once with upscale enabled")
+                                                                return qsTr("Launch once with upscale enabled to measure.")
+                                                            const m = note.match(/^(?:2x lands exactly on|Output matches) (.+)$/)
+                                                            if (m) return qsTr("Output matches %1").arg(m[1])
+                                                            return note.replace(/\b2x\s+/gi, "")
                                                         }
 
+                                                        // Upscaler family dropdowns
                                                         ColumnLayout {
                                                             Layout.fillWidth: true
-                                                            spacing: 4
-                                                            Label {
-                                                                text: qsTr("Upscaler Filter")
-                                                                font.bold: true
-                                                                font.pixelSize: theme.textSize - 1
-                                                                color: theme.foreground
-                                                            }
-                                                            ComboBox {
-                                                                Layout.fillWidth: true
-                                                                implicitHeight: 34
-                                                                topInset: 0
-                                                                bottomInset: 0
-                                                                font.pixelSize: theme.textSize - 1
-                                                                Material.roundedScale: theme.radius
-                                                                model: backend.upscaleFilters
-                                                                textRole: "label"
-                                                                displayText: {
-                                                                    const item = backend.upscaleFilters[currentIndex]
-                                                                    return item ? upOptCol.localizedFilterLabel(item.value, item.label) : currentText
-                                                                }
-                                                                delegate: ItemDelegate {
+                                                            spacing: 6
+
+                                                            Repeater {
+                                                                model: visTab.upscaleGroups
+
+                                                                Rectangle {
+                                                                    id: upFamilyBox
                                                                     required property var modelData
-                                                                    width: parent ? parent.width : 300
-                                                                    implicitHeight: 30
-                                                                    font.pixelSize: theme.textSize - 1
-                                                                    text: upOptCol.localizedFilterLabel(modelData.value, modelData.label)
-                                                                }
-                                                                currentIndex: {
-                                                                    const cur = upOptCol.prof.filter || "cunny"
-                                                                    for (let i = 0; i < backend.upscaleFilters.length; ++i) {
-                                                                        if (backend.upscaleFilters[i].value === cur)
-                                                                            return i
+                                                                    readonly property string famKey: modelData.family || ""
+                                                                    readonly property var famItems: modelData.items || []
+                                                                    readonly property bool isOpen: Boolean(win.openUpscaleFamilies[famKey])
+                                                                    readonly property var activeItem: {
+                                                                        for (let i = 0; i < famItems.length; ++i) {
+                                                                            if (famItems[i].value === upOptCol.activeFilter)
+                                                                                return famItems[i]
+                                                                        }
+                                                                        return null
                                                                     }
-                                                                    return 0
-                                                                }
-                                                                onActivated: function(idx) {
-                                                                    backend.updateUpscaleFilter(backend.upscaleFilters[idx].value)
+                                                                    readonly property bool containsActive: Boolean(activeItem)
+
+                                                                    Layout.fillWidth: true
+                                                                    implicitHeight: ufCol.implicitHeight
+                                                                    radius: Math.min(5, theme.radius)
+                                                                    color: theme.background
+                                                                    border.width: 1
+                                                                    border.color: containsActive ? theme.accent : theme.border
+
+                                                                    Behavior on border.color { ColorAnimation { duration: 60 } }
+
+                                                                    ColumnLayout {
+                                                                        id: ufCol
+                                                                        width: parent.width
+                                                                        spacing: 0
+
+                                                                        Rectangle {
+                                                                            Layout.fillWidth: true
+                                                                            implicitHeight: 36
+                                                                            radius: Math.min(4, theme.radius)
+                                                                            color: ufHeaderMouse.containsMouse
+                                                                                   ? theme.surfaceRaised
+                                                                                   : "transparent"
+
+                                                                            MouseArea {
+                                                                                id: ufHeaderMouse
+                                                                                anchors.fill: parent
+                                                                                hoverEnabled: true
+                                                                                cursorShape: Qt.PointingHandCursor
+                                                                                onClicked: win.toggleUpscaleFamily(upFamilyBox.famKey)
+                                                                            }
+
+                                                                            RowLayout {
+                                                                                anchors.fill: parent
+                                                                                anchors.leftMargin: 10
+                                                                                anchors.rightMargin: 10
+                                                                                spacing: 8
+
+                                                                                Label {
+                                                                                    text: upFamilyBox.isOpen ? "▾" : "▸"
+                                                                                    font.pixelSize: theme.textSize - 1
+                                                                                    color: upFamilyBox.containsActive ? theme.accent : theme.muted
+                                                                                }
+
+                                                                                Label {
+                                                                                    text: visTab.upscaleFamilyLabel(upFamilyBox.famKey)
+                                                                                    font.pixelSize: theme.textSize - 1
+                                                                                    font.bold: true
+                                                                                    color: theme.foreground
+                                                                                }
+
+                                                                                Rectangle {
+                                                                                    visible: upFamilyBox.containsActive
+                                                                                    implicitWidth: ufActiveLbl.implicitWidth + 10
+                                                                                    implicitHeight: 19
+                                                                                    radius: Math.min(3, theme.radius)
+                                                                                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+                                                                                    Label {
+                                                                                        id: ufActiveLbl
+                                                                                        anchors.centerIn: parent
+                                                                                        text: upFamilyBox.activeItem
+                                                                                              ? visTab.shortUpscaleBadge(upFamilyBox.activeItem.value, upFamilyBox.activeItem.label)
+                                                                                              : ""
+                                                                                        font.pixelSize: Math.max(9, theme.textSize - 3)
+                                                                                        font.bold: true
+                                                                                        color: theme.accent
+                                                                                    }
+                                                                                }
+
+                                                                                Item { Layout.fillWidth: true }
+
+                                                                                Label {
+                                                                                    text: String(upFamilyBox.famItems.length)
+                                                                                    font.pixelSize: theme.textSize - 2
+                                                                                    color: theme.muted
+                                                                                }
+                                                                            }
+                                                                        }
+
+                                                                        ColumnLayout {
+                                                                            Layout.fillWidth: true
+                                                                            Layout.leftMargin: 8
+                                                                            Layout.rightMargin: 8
+                                                                            Layout.topMargin: 2
+                                                                            Layout.bottomMargin: 8
+                                                                            visible: upFamilyBox.isOpen
+                                                                            spacing: 5
+
+                                                                            Repeater {
+                                                                                model: upFamilyBox.isOpen ? upFamilyBox.famItems : []
+
+                                                                                Rectangle {
+                                                                                    required property var modelData
+                                                                                    readonly property bool sel: upOptCol.activeFilter === modelData.value
+
+                                                                                    Layout.fillWidth: true
+                                                                                    implicitHeight: 32
+                                                                                    radius: Math.min(4, theme.radius)
+                                                                                    color: sel
+                                                                                           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
+                                                                                           : (upOptMouse.containsMouse ? theme.surfaceRaised : theme.surface)
+                                                                                    border.width: sel ? 1.5 : 1
+                                                                                    border.color: sel ? theme.accent : theme.border
+
+                                                                                    Behavior on color { ColorAnimation { duration: 60 } }
+
+                                                                                    MouseArea {
+                                                                                        id: upOptMouse
+                                                                                        anchors.fill: parent
+                                                                                        hoverEnabled: true
+                                                                                        cursorShape: Qt.PointingHandCursor
+                                                                                        onClicked: backend.updateUpscaleFilter(modelData.value)
+                                                                                    }
+
+                                                                                    RowLayout {
+                                                                                        anchors.fill: parent
+                                                                                        anchors.leftMargin: 10
+                                                                                        anchors.rightMargin: 10
+                                                                                        spacing: 8
+
+                                                                                        Rectangle {
+                                                                                            Layout.preferredWidth: 7
+                                                                                            Layout.preferredHeight: 7
+                                                                                            radius: 4
+                                                                                            color: sel ? theme.accent : "transparent"
+                                                                                            border.width: 1
+                                                                                            border.color: sel ? theme.accent : theme.muted
+                                                                                        }
+
+                                                                                        Label {
+                                                                                            Layout.fillWidth: true
+                                                                                            text: visTab.localizedUpscaleOption(modelData.value, modelData.label)
+                                                                                            font.pixelSize: theme.textSize - 1
+                                                                                            font.bold: sel
+                                                                                            color: theme.foreground
+                                                                                            elide: Text.ElideRight
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -1004,7 +1258,7 @@ ApplicationWindow {
                                                                 Label {
                                                                     Layout.fillWidth: true
                                                                     visible: Boolean(upOptCol.prof.observed_input)
-                                                                    text: qsTr("Input %1 -> 2x %2 -> Output %3")
+                                                                    text: qsTr("Input %1 -> Scaled %2 -> Output %3")
                                                                               .arg(upOptCol.prof.observed_input || "-")
                                                                               .arg(upOptCol.prof.observed_cnn || "-")
                                                                               .arg(upOptCol.prof.output || "-")
