@@ -1,48 +1,121 @@
 #!/usr/bin/env bash
-# install.sh — the single installer for migaki-linux.
+# install.sh — unified installer for migaki-linux.
 #
-# One idempotent flow installs everything: distro packages, the gpui GUI,
-# vkBasalt, Proton, RPGMaker support, shaders, translation (Textractor +
-# DeepL), textbox Top, symlinks and desktop entries. It never overwrites your
-# config or game library.
+# Idempotent setup: distro packages, native Qt Quick GUI, vkBasalt, gamescope
+# (CuNNy 2x upscaler), verified Proton, RPGMaker support, shaders, VN
+# translation (Textractor + DeepL), textbox Top, symlinks, and desktop entry.
+# Never overwrites your library (~/.config/migaki/games.json) or config.json.
 #
 # Usage: ./install.sh [--check-only] [--dry-run] [--ask] [--no-desktop] [--no-symlink]
 #   --check-only   audit only; exit 1 if a required tool is missing
 #   --dry-run      print what would be installed, change nothing
-#   --ask          ask before each optional piece (default: install everything)
-#   --no-desktop   skip the .desktop menu entries
-#   --no-symlink   do not create ~/.local/bin symlinks
+#   --ask          confirm each optional component (default: install all)
+#   --no-desktop   skip the .desktop entry and icons
+#   --no-symlink   do not create ~/.local/bin symlinks/wrappers
 #
-# Internal (used by the runtime self-heal; not for humans):
+# Internal (used by runtime self-heal):
 #   --fetch-vendor [--bridge fixed|stock] [--all] [--dir DIR]
 #   --provision-textractor [--prefix DIR] [--bridge fixed|stock]
 #                          [--vendor-dir DIR] [--no-link]
-set -e
+set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR_DIR_DEFAULT="$ROOT/translate/vendor"
+LOG_FILE="${MIGAKI_INSTALL_LOG:-$HOME/.cache/migaki/install.log}"
 
 # ===========================================================================
-# Output kit (pure bash; colors only on a TTY and when NO_COLOR is unset)
+# Terminal UI kit (Omarchy aesthetic: crisp, quiet, ANSI-clean)
 # ===========================================================================
+IS_TTY=0
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
-  C_RESET=$'\033[0m';  C_BOLD=$'\033[1m';  C_DIM=$'\033[2m'
-  C_BLUE=$'\033[34m';  C_CYAN=$'\033[36m'; C_GREEN=$'\033[32m'
+  IS_TTY=1
+  C_RESET=$'\033[0m';  C_BOLD=$'\033[1m';   C_DIM=$'\033[2m'
+  C_ACCENT=$'\033[36m'; C_BLUE=$'\033[34m'; C_GREEN=$'\033[32m'
   C_YELLOW=$'\033[33m'; C_RED=$'\033[31m'
 else
-  C_RESET=""; C_BOLD=""; C_DIM=""; C_BLUE=""; C_CYAN=""
-  C_GREEN=""; C_YELLOW=""; C_RED=""
+  C_RESET=""; C_BOLD=""; C_DIM=""; C_ACCENT=""
+  C_BLUE=""; C_GREEN=""; C_YELLOW=""; C_RED=""
 fi
 
-step() { printf '\n%s==>%s %s%s%s\n' "$C_BLUE" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
+STEP_CUR=0
+STEP_TOTAL=13
+
+banner() {
+  local mode_label="$1"
+  local pad=$(( 54 - ${#mode_label} ))
+  [ "$pad" -lt 0 ] && pad=0
+  local spaces=""
+  [ "$pad" -gt 0 ] && printf -v spaces '%*s' "$pad" ""
+  printf '\n'
+  printf '%s┌──────────────────────────────────────────────────────────┐%s\n' "$C_DIM" "$C_RESET"
+  printf '%s│%s  %s%sMigaki%s  %sAnime4K Restore · CuNNy 2x · Runner Tools%s       %s│%s\n' \
+    "$C_DIM" "$C_RESET" "$C_BOLD" "$C_ACCENT" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET"
+  printf '%s│%s  %s%s%s%s  %s│%s\n' "$C_DIM" "$C_RESET" "$C_DIM" "$mode_label" "$spaces" "$C_RESET" "$C_DIM" "$C_RESET"
+  printf '%s└──────────────────────────────────────────────────────────┘%s\n' "$C_DIM" "$C_RESET"
+}
+
+step() {
+  STEP_CUR=$((STEP_CUR + 1))
+  printf '\n%s[%2d/%d]%s %s%s%s\n' "$C_ACCENT" "$STEP_CUR" "$STEP_TOTAL" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"
+}
 ok()   { printf '  %s✓%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
 miss() { printf '  %s✗%s %s\n' "$C_RED" "$C_RESET" "$*"; }
-note() { printf '  %s·%s %s\n' "$C_DIM" "$C_RESET" "$*"; }
+note() { printf '  %s·%s %s%s%s\n' "$C_DIM" "$C_RESET" "$C_DIM" "$*" "$C_RESET"; }
 warn() { printf '  %s!%s %s\n' "$C_YELLOW" "$C_RESET" "$*"; }
 err()  { printf '  %s✗%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
 
+box_start() {
+  printf '\n%s┌─ %s%s%s%s%s\n' "$C_DIM" "$C_RESET" "$C_BOLD" "$1" "$C_RESET" "$C_DIM"
+}
+box_line() {
+  printf '%s│%s  %s\n' "$C_DIM" "$C_RESET" "$*"
+}
+box_end() {
+  printf '%s└──────────────────────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"
+}
+
+# Run a long command cleanly with a braille spinner on TTYs and full output
+# logged to $LOG_FILE; prints the last lines automatically on failure.
+run_logged() { # <label> <cmd...>
+  local label="$1"; shift
+  mkdir -p "$(dirname "$LOG_FILE")"
+  local t0; t0="$(date +%s)"
+  printf '\n=== %s (%s) ===\n' "$label" "$(date -Is)" >> "$LOG_FILE"
+
+  if [ "$IS_TTY" = "0" ]; then
+    note "$label..."
+    if "$@" >> "$LOG_FILE" 2>&1; then
+      local dt=$(( $(date +%s) - t0 ))
+      ok "$label (${dt}s)"
+      return 0
+    fi
+    err "$label failed (see $LOG_FILE)"
+    tail -n 20 "$LOG_FILE" | sed 's/^/    /' >&2 || true
+    return 1
+  fi
+
+  local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+  local i=0 pid rc=0
+  "$@" >> "$LOG_FILE" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    printf '\r  %s%s%s %s' "$C_ACCENT" "${frames[$i]}" "$C_RESET" "$label"
+    i=$(( (i + 1) % 10 ))
+    sleep 0.08
+  done
+  wait "$pid" || rc=$?
+  local dt=$(( $(date +%s) - t0 ))
+  if [ "$rc" -eq 0 ]; then
+    printf '\r\033[2K  %s✓%s %s %s(%ds)%s\n' "$C_GREEN" "$C_RESET" "$label" "$C_DIM" "$dt" "$C_RESET"
+    return 0
+  fi
+  printf '\r\033[2K  %s✗%s %s %s(exit %d — %s)%s\n' "$C_RED" "$C_RESET" "$label" "$C_DIM" "$rc" "$LOG_FILE" "$C_RESET" >&2
+  tail -n 15 "$LOG_FILE" | sed 's/^/    /' >&2 || true
+  return "$rc"
+}
+
 # ===========================================================================
-# Flags
+# CLI flags
 # ===========================================================================
 CHECK_ONLY=0; DRY_RUN=0; DESKTOP=1; SYMLINK=1; ASSUME_YES=1
 MODE="install"
@@ -52,23 +125,14 @@ HIDDEN_BRIDGE="stock"
 
 usage() {
   cat <<'EOF'
-install.sh — the single installer for migaki-linux.
-
-One idempotent flow installs everything: distro packages, the gpui GUI,
-vkBasalt, Proton, RPGMaker support, shaders, VN translation, textbox Top,
-symlinks and desktop entries. It never overwrites your config
-(~/.config/migaki) or game library.
+install.sh — unified installer for migaki-linux.
 
 Usage: ./install.sh [--check-only] [--dry-run] [--ask] [--no-desktop] [--no-symlink]
   --check-only   audit only; exit 1 if a required tool is missing
-  --dry-run      print what would be installed, change nothing
-  --ask          ask before each optional piece (default: install everything)
-  --no-desktop   skip the .desktop menu entries
-  --no-symlink   do not create ~/.local/bin symlinks
-
-Everything is installed without questions by default: distro packages, the
-gpui GUI, vkBasalt, the verified Proton build, RPGMaker support, shaders, VN
-translation, the textbox Top extension, symlinks and desktop entries.
+  --dry-run      show planned actions without changing anything
+  --ask          ask before each optional component (default: install all)
+  --no-desktop   skip .desktop entry and app icons
+  --no-symlink   skip ~/.local/bin wrapper and symlinks
 EOF
 }
 
@@ -94,49 +158,62 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Test seam: point the distro detection at another os-release.
 OS_RELEASE="${MIGAKI_OS_RELEASE:-/etc/os-release}"
 
 # ===========================================================================
-# Prompts
+# Prompts & unified JSON config helpers
 # ===========================================================================
-tty_readable() {
-  # True when /dev/tty can actually be opened (-r is not enough: without a
-  # controlling terminal the node is "readable" but open() fails with ENXIO).
-  [ -c /dev/tty ] && { true </dev/tty; } 2>/dev/null
-}
+tty_readable() { [ -c /dev/tty ] && { true </dev/tty; } 2>/dev/null; }
 _prompt_read() {
   if tty_readable; then read -r "$1" </dev/tty || eval "$1=''"
   else read -r "$1" || eval "$1=''"; fi
 }
-confirm() {   # yes by default; --ask restores the prompt
-  if [ "$ASSUME_YES" = "1" ]; then return 0; fi
+confirm() {
+  [ "$ASSUME_YES" = "1" ] && return 0
   local ans
   while true; do
-    printf '  %s?%s %s %s[Y/n]%s ' "$C_CYAN" "$C_RESET" "$1" "$C_DIM" "$C_RESET"
+    printf '  %s?%s %s %s[Y/n]%s ' "$C_ACCENT" "$C_RESET" "$1" "$C_DIM" "$C_RESET"
     _prompt_read ans
     case "$ans" in ""|[Yy]|[Yy][Ee][Ss]) return 0 ;; [Nn]|[Nn][Oo]) return 1 ;; *) note "please answer y or n." ;; esac
   done
 }
 
-# ===========================================================================
-# Config helpers
-# ===========================================================================
-config_set_key() {
-  python3 - "$HOME/.config/migaki/config.json" "$1" "$2" <<'EOF'
-import json, os, sys
-p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
+json_get_key() { # <file> <key> [default]
+  python3 - "$1" "$2" "${3:-}" <<'PY' 2>/dev/null || printf '%s' "${3:-}"
+import json, sys
+p, k, default = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
-    d = json.load(open(p))
+    d = json.load(open(p, encoding="utf-8"))
+    v = d.get(k, default) if isinstance(d, dict) else default
+    print(default if v is None else v)
+except (OSError, ValueError):
+    print(default)
+PY
+}
+
+json_set_key() { # <file> <key> <value> [only-if-empty=0]
+  python3 - "$1" "$2" "$3" "${4:-0}" <<'PY'
+import json, os, sys
+p, k, v, only_empty = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+try:
+    d = json.load(open(p, encoding="utf-8"))
     if not isinstance(d, dict):
         d = {}
 except (OSError, ValueError):
     d = {}
+if only_empty and d.get(k):
+    sys.exit(0)
 d[k] = v
 os.makedirs(os.path.dirname(p), exist_ok=True)
-json.dump(d, open(p, "w"), indent=2)
-EOF
+tmp = p + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(d, f, indent=2)
+os.replace(tmp, p)
+PY
 }
+
+config_set_key()    { json_set_key "$HOME/.config/migaki/config.json" "$1" "$2" 0; }
+translate_set_key() { json_set_key "$ROOT/translate/config.json" "$1" "$2" 0; }
 
 vkbasalt_layer_present() {
   local d
@@ -149,8 +226,6 @@ vkbasalt_layer_present() {
 }
 
 detect_gpu_vendor() {
-  # nvidia|amd|intel|unknown — seeds the lib32-vulkan-driver provider so
-  # pacman never shows the interactive provider menu.
   if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then echo nvidia; return 0; fi
   ls /usr/share/vulkan/icd.d/nvidia_icd*.json >/dev/null 2>&1 && { echo nvidia; return 0; }
   if command -v lspci >/dev/null 2>&1; then
@@ -162,6 +237,7 @@ detect_gpu_vendor() {
   ls /usr/share/vulkan/icd.d/intel_icd*.json /usr/share/vulkan/icd.d/intel_hasvk*.json >/dev/null 2>&1 && { echo intel; return 0; }
   echo unknown
 }
+
 lib32_provider_pkg() {
   case "$(detect_gpu_vendor)" in
     nvidia) echo lib32-nvidia-utils ;;
@@ -172,7 +248,7 @@ lib32_provider_pkg() {
 }
 
 # ===========================================================================
-# Package manager abstraction (Arch / Debian / Fedora families)
+# Package manager abstraction (Arch / Debian / Fedora)
 # ===========================================================================
 detect_pm() {
   local id="" like=""
@@ -200,9 +276,9 @@ pkg_available() {
 }
 pm_update() {
   case "$PM" in
-    deb) echo "  refreshing apt package lists..."; sudo apt-get update || true ;;
+    deb)  sudo apt-get update -qq || true ;;
     arch) sudo pacman -Sy >/dev/null 2>&1 || true ;;
-    fed) sudo dnf -q makecache 2>/dev/null || true ;;
+    fed)  sudo dnf -q makecache 2>/dev/null || true ;;
   esac
 }
 pm_install_batch() {
@@ -216,14 +292,12 @@ pm_install_batch() {
 }
 pm_col() { case "$PM" in arch) echo "$1" ;; deb) echo "$2" ;; fed) echo "$3" ;; *) echo "" ;; esac; }
 
-# Collectors: everything goes into one list + one confirmation.
 PKGS=(); PKG_FILES=(); PIP_PKGS=(); NOTES=()
 declare -A _seen_pkg=()
 add_pkg() { local p; for p in "$@"; do [ -n "$p" ] || continue; [ -n "${_seen_pkg[$p]:-}" ] && continue; _seen_pkg[$p]=1; PKGS+=("$p"); done; }
 add_pip() { PIP_PKGS+=("$1"); }
 add_note() { NOTES+=("$1"); }
 
-# tool -> "arch-pkg deb-pkg fed-pkg"; @gum/@pip:name are special-cased.
 DEPS="python3:python|python3|python3
 jq:jq|jq|jq
 git:git|git|git
@@ -238,7 +312,7 @@ pgrep:procps-ng|procps|procps-ng
 icoextract:icoextract|python3-icoextract|@pip:icoextract"
 
 # ===========================================================================
-# GitHub release helpers
+# GitHub release & GUI path helpers
 # ===========================================================================
 gh_latest_tag() {
   curl -sL -o /dev/null -w '%{url_effective}' --max-time 30 \
@@ -257,19 +331,11 @@ download_asset() {
   curl -L --retry 3 --retry-all-errors --max-time 300 \
     -o "$dest/$asset" "https://github.com/$repo/releases/download/$tag/$asset"
 }
-# gpui GUI binary: committed in the checkout (gui/bin/migaki-gui-x86_64), so a
-# clone installs offline; users never compile.
-GUI_ASSET="migaki-gui-x86_64"
-GUI_BIN=""
 
+GUI_BIN=""
 gui_binary_path() {
-  local cand
-  for cand in "$ROOT/gui/bin/$GUI_ASSET" "$ROOT/gui/target/release/migaki-gui"; do
-    if [ -x "$cand" ]; then
-      printf '%s\n' "$cand"
-      return 0
-    fi
-  done
+  local cand="$ROOT/gui/build/migaki-gui"
+  [ -x "$cand" ] && { printf '%s\n' "$cand"; return 0; }
   return 1
 }
 
@@ -289,7 +355,7 @@ umu_deb_suffix() {
 fedora_major() { sed -n 's/^VERSION_ID=//p' "$OS_RELEASE" 2>/dev/null | head -n1 | tr -d '"' | cut -d. -f1; }
 
 # ===========================================================================
-# Chromium helpers (DeepL CDP automation target)
+# Chromium helpers (DeepL CDP automation)
 # ===========================================================================
 chromium_default_bin() {
   command -v xdg-settings >/dev/null 2>&1 || return 0
@@ -321,15 +387,13 @@ chromium_any_present() {
   return 1
 }
 chromium_smoke() {
-  # Headless CDP handshake on a temp port + temp profile. Zero side effects.
-  local bin="$1" port tmpd pid
+  local bin="$1" port tmpd pid i
   command -v curl >/dev/null 2>&1 || return 1
   port=$((20000 + RANDOM % 20000))
   tmpd="$(mktemp -d)" || return 1
   "$bin" --headless --no-first-run --remote-debugging-port="$port" \
     --remote-allow-origins="*" --user-data-dir="$tmpd" about:blank >/dev/null 2>&1 &
   pid=$!
-  local i
   for i in $(seq 1 20); do
     if curl -sf --max-time 2 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; then
       kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$tmpd"; return 0
@@ -350,41 +414,25 @@ pick_chromium() {
   done
   return 1
 }
-translate_set_key() {
-  python3 - "$ROOT/translate/config.json" "$1" "$2" <<'EOF'
-import json, os, sys
-p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    d = json.load(open(p))
-    if not isinstance(d, dict):
-        d = {}
-except (OSError, ValueError):
-    d = {}
-d[k] = v
-os.makedirs(os.path.dirname(p), exist_ok=True)
-json.dump(d, open(p, "w"), indent=2)
-EOF
-}
 
 # ===========================================================================
-# Textractor: vendor fetch + provisioning (merged from the old translate/ scripts)
+# Textractor vendor fetch & provisioning (internal self-heal mode included)
 # ===========================================================================
-vendor_dl() { # <url> <sha256|""> <dest>
+vendor_dl() {
   local url="$1" sha="$2" dest="$3" tmp="$3.dl-tmp"
   if [ -f "$dest" ] && { [ -z "$sha" ] || [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$sha" ]; }; then
     note "cached: $(basename "$dest")"; return 0
   fi
-  note "fetching $(basename "$dest")…"
+  note "fetching $(basename "$dest")..."
   curl -fL --retry 3 -o "$tmp" "$url" || { rm -f "$tmp"; return 1; }
   if [ -n "$sha" ]; then
     [ "$(sha256sum "$tmp" 2>/dev/null | cut -d' ' -f1)" = "$sha" ] \
-      || { warn "checksum MISMATCH: $dest"; rm -f "$tmp"; return 1; }
+      || { warn "checksum mismatch: $dest"; rm -f "$tmp"; return 1; }
   fi
   mv "$tmp" "$dest"
 }
 
 install__fetch_vendor() {
-  # Download pinned, checksum-verified translation binaries (never committed).
   local vdir="$VENDOR_DIR_DEFAULT" bridge="stock" all=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -405,8 +453,6 @@ install__fetch_vendor() {
   local WS64_URL="https://github.com/kuroahna/textractor_websocket/releases/download/${WS_TAG}/textractor_websocket_x64.zip"
   local WS64_SHA="16bbad511d0a43fa0e686144c4a507ec307745dba51f166fa822a094a26c75bf"
 
-  # Textractor: pinned asset first; if upstream renamed/moved it, resolve the
-  # latest release asset (unverified — warn loudly).
   if ! vendor_dl "$TRX_URL" "$TRX_SHA" "$vdir/$TRX_ZIP"; then
     warn "pinned Textractor asset unavailable ($TRX_ZIP @ $TRX_TAG)"
     local tag="" asset=""
@@ -417,22 +463,18 @@ install__fetch_vendor() {
         | grep -oE 'Textractor[^"'"'"'/ ]*\.zip' | sort -u | tail -n1)"
     fi
     if [ -n "$asset" ]; then
-      warn "falling back to latest asset: $asset (checksum UNVERIFIED)"
+      warn "falling back to latest asset: $asset (unverified)"
       vendor_dl "https://github.com/Chenx221/Textractor/releases/download/${tag}/${asset}" "" "$vdir/$asset" \
         || { err "Textractor download failed"; return 1; }
       TRX_ZIP="$asset"
     else
-      err "no Textractor release asset found (network offline or upstream changed)"
+      err "no Textractor release asset found"
       return 1
     fi
   fi
-  # Both bridges: the game's bitness picks which one the session loads
-  # (ak_pe_arch), so a 64-bit title needs the x64 build present.
   vendor_dl "$WS86_URL" "$WS86_SHA" "$vdir/textractor_websocket_x86.zip" || return 1
   vendor_dl "$WS64_URL" "$WS64_SHA" "$vdir/textractor_websocket_x64.zip" || return 1
 
-  # Hardened bridge v2 (thread-tagged broadcast, needed by the in-app picker).
-  # The DLLs ship in the checkout (translate/bridge-fixed/), not as a release.
   if [ "$bridge" = "fixed" ]; then
     local arch FIXED_SHA src dst
     for arch in x86 x64; do
@@ -443,20 +485,16 @@ install__fetch_vendor() {
       src="$ROOT/translate/bridge-fixed/textractor_websocket_${arch}.dll"
       dst="$vdir/bridge-fixed/textractor_websocket_${arch}.dll"
       if [ ! -f "$src" ]; then
-        warn "missing $src (the prebuilt bridge ships with the source)"
+        warn "missing $src"
       elif [ "$(sha256sum "$src" | cut -d' ' -f1)" != "$FIXED_SHA" ]; then
-        warn "checksum MISMATCH: $src (expected $FIXED_SHA)"
+        warn "checksum mismatch: $src"
       else
         mkdir -p "$vdir/bridge-fixed"
         cp -f "$src" "$dst"
-        note "bridge ($arch): fixed (sha256 ${FIXED_SHA:0:12})"
       fi
     done
-    [ -f "$vdir/bridge-fixed/textractor_websocket_x86.dll" ] \
-      || note "the in-app Text Hooker picker needs the fixed x86 bridge; stock is used otherwise"
   fi
 
-  # Extract into the layout install__provision_textractor consumes (idempotent).
   python3 - "$vdir" <<'PYEOF'
 import glob, os, sys, zipfile
 vdir = sys.argv[1]
@@ -473,13 +511,9 @@ for name in ("textractor_websocket_x86.zip", "textractor_websocket_x64.zip"):
     if os.path.exists(p):
         unzip(p, os.path.join(vdir, os.path.splitext(name)[0].replace("textractor_websocket_", "ws-")))
 PYEOF
-  note "vendor ready in $vdir"
 }
 
 install__provision_textractor() {
-  # Provision Textractor for both architectures once per machine and link the
-  # canonical dir into a Wine prefix. ak_pe_arch picks the build at launch
-  # (x86 for 32-bit PE, x64 for 64-bit PE); a missing build self-heals here.
   local prefix="" bridge="stock" vdir="$VENDOR_DIR_DEFAULT" link=1
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -491,7 +525,7 @@ install__provision_textractor() {
     esac
   done
   if [ -z "$prefix" ]; then
-    prefix="$(python3 -c "import json; print(json.load(open('$HOME/.config/migaki/config.json')).get('prefix', ''))" 2>/dev/null || true)"
+    prefix="$(json_get_key "$HOME/.config/migaki/config.json" prefix "")"
     [ -n "$prefix" ] || prefix="$HOME/.local/share/migaki/prefixes/default"
   fi
 
@@ -500,17 +534,12 @@ install__provision_textractor() {
   local ARCH SRC DST FIXED cand have_any=0
   for ARCH in x86 x64; do
     SRC="$vdir/textractor-full/$ARCH"
-    if [ ! -d "$SRC" ]; then
-      warn "missing $SRC (vendor fetch needed; skipping $ARCH)"
-      continue
-    fi
+    [ -d "$SRC" ] || { warn "missing $SRC (skipping $ARCH)"; continue; }
     DST="$HOME_DIR/$ARCH"
     mkdir -p "$DST"
     cp -r "$SRC/." "$DST/"
     cp -f "$SRC/Textractor.exe" "$SRC/TextractorCLI.exe" "$SRC/texthook.dll" "$DST/"
 
-    # Textractor loads the REGISTERED copy (*.xdll), not the *.dll: both
-    # filenames must carry the same build or sessions silently run the other.
     FIXED=""
     for cand in "$vdir/textractor_websocket_${ARCH}.fixed.dll" \
                 "$vdir/bridge-fixed/textractor_websocket_${ARCH}.dll"; do
@@ -519,60 +548,41 @@ install__provision_textractor() {
     if [ "$bridge" = "fixed" ] && [ -n "$FIXED" ]; then
       cp -f "$FIXED" "$DST/textractor_websocket_${ARCH}.dll"
       cp -f "$FIXED" "$DST/textractor_websocket_${ARCH}.xdll"
-      note "bridge ($ARCH): FIXED fork (sha256 $(sha256sum "$DST/textractor_websocket_${ARCH}.dll" | cut -c1-12))"
     elif [ -f "$vdir/ws-${ARCH}/textractor_websocket_${ARCH}.dll" ]; then
       cp -f "$vdir/ws-${ARCH}/textractor_websocket_${ARCH}.dll" "$DST/textractor_websocket_${ARCH}.dll"
       cp -f "$vdir/ws-${ARCH}/textractor_websocket_${ARCH}.dll" "$DST/textractor_websocket_${ARCH}.xdll"
-      note "bridge ($ARCH): stock 0.2.0"
     else
-      warn "no $ARCH bridge DLL in $vdir (translation stays silent for that arch)"
-    fi
-    if [ "$bridge" = "fixed" ] && [ -z "$FIXED" ] && [ "$ARCH" = "x86" ]; then
-      note "the in-app Text Hooker picker needs v2 (or reveal Textractor via the wizard debug box)"
+      warn "no $ARCH bridge DLL in $vdir"
     fi
 
-    # Bundled known-good config; Textractor.ini is a starting point only
-    # (Textractor rewrites it on exit, so never clobber it).
     if [ -f "$CFG/Textractor.ini" ] && [ ! -f "$DST/Textractor.ini" ]; then
       cp -f "$CFG/Textractor.ini" "$DST/Textractor.ini"
     fi
-    # Force bridge-only: the actual fix for the stock-extension stall.
     printf 'textractor_websocket_%s>' "$ARCH" > "$DST/SavedExtensions.txt"
     have_any=1
-    ok "Textractor $ARCH -> $DST ($(ls "$DST" | wc -l) entries)"
+    ok "Textractor $ARCH provisioned"
   done
-  if [ "$have_any" = "0" ]; then
-    err "no Textractor arch could be provisioned (vendor fetch needed)"; return 1
-  fi
+  [ "$have_any" = "1" ] || { err "no Textractor arch provisioned"; return 1; }
 
   if [ "$link" = "1" ]; then
     local LNK="$prefix/drive_c/Textractor" f
     mkdir -p "$prefix/drive_c"
-    # A legacy per-prefix (non-symlink) install migrates its x86 config first.
     if [ -d "$LNK" ] && [ ! -L "$LNK" ]; then
       for f in SavedHooks.txt SavedGames.txt SavedRegexFilters.txt Textractor.ini; do
         [ -f "$LNK/x86/$f" ] || continue
-        if [ "$f" = "Textractor.ini" ] && [ -f "$HOME_DIR/x86/$f" ]; then continue; fi
+        [ "$f" = "Textractor.ini" ] && [ -f "$HOME_DIR/x86/$f" ] && continue
         cp -f "$LNK/x86/$f" "$HOME_DIR/x86/$f"
       done
       rm -rf "$LNK"
     fi
-    if [ -e "$LNK" ] || [ -L "$LNK" ]; then rm -rf "$LNK"; fi
+    rm -rf "$LNK"
     if ln -s "$HOME_DIR" "$LNK" 2>/dev/null; then
-      note "linked prefix Textractor -> $HOME_DIR"
+      note "linked $LNK -> $HOME_DIR"
     else
-      warn "symlink not supported here; copying Textractor into the prefix"
       mkdir -p "$LNK"
       cp -rn "$HOME_DIR/." "$LNK/"
-      cp -f "$HOME_DIR/x86/Textractor.exe" "$LNK/x86/" 2>/dev/null || true
     fi
   fi
-  for ARCH in x86 x64; do
-    local D="$HOME_DIR/$ARCH"
-    for f in Textractor.exe TextractorCLI.exe texthook.dll "textractor_websocket_${ARCH}.dll"; do
-      [ -e "$D/$f" ] && ok "$ARCH/$f" || miss "$ARCH/$f"
-    done
-  done
 }
 
 run_hidden_mode() {
@@ -583,9 +593,7 @@ run_hidden_mode() {
       install__fetch_vendor "${a[@]}"
       ;;
     provision)
-      if [ ! -d "$PROV_VDIR/textractor-full/x86" ]; then
-        install__fetch_vendor --dir "$PROV_VDIR" --bridge "$HIDDEN_BRIDGE" || true
-      fi
+      [ -d "$PROV_VDIR/textractor-full/x86" ] || install__fetch_vendor --dir "$PROV_VDIR" --bridge "$HIDDEN_BRIDGE" || true
       local p=(--prefix "$PROV_PREFIX" --bridge "$HIDDEN_BRIDGE" --vendor-dir "$PROV_VDIR")
       [ "$PROV_LINK" = "0" ] && p+=(--no-link)
       install__provision_textractor "${p[@]}"
@@ -598,704 +606,14 @@ run_hidden_mode() {
 # Install steps
 # ===========================================================================
 missing=0
-
-step_deps() {
-  step "Dependencies"
-  local tool pkgs arch_p deb_p fed_p p rest
-  while IFS=: read -r tool pkgs; do
-    tool="${tool//[[:space:]]/}"
-    [ -z "$tool" ] && continue
-    if command -v "$tool" >/dev/null 2>&1; then ok "$tool"; continue; fi
-    miss "$tool"
-    missing=1
-    [ "$CHECK_ONLY" = "1" ] && continue
-    arch_p="${pkgs%%|*}"; rest="${pkgs#*|}"; deb_p="${rest%%|*}"; fed_p="${rest##*|}"
-    p="$(pm_col "$arch_p" "$deb_p" "$fed_p")"
-    case "$p" in
-      "@gum") if [ "$PM" = "deb" ]; then WANT_GUM_DEB=1; else add_pkg gum; fi ;;
-      "@glxinfo")
-        # glxinfo lives in mesa-utils on Arch/Debian, and in glx-utils (a
-        # subpackage of mesa-demos) on Fedora.
-        case "$PM" in
-          arch) add_pkg mesa-utils ;;
-          deb)  add_pkg mesa-utils ;;
-          fed)  if pkg_available glx-utils; then add_pkg glx-utils
-                elif pkg_available mesa-demos; then add_pkg mesa-demos
-                else add_note "glxinfo (mesa-demos / glx-utils)"; fi ;;
-          *)    add_note "glxinfo (mesa-utils / mesa-demos)" ;;
-        esac ;;
-      "@pip:"*) add_pip "${p#@pip:}" ;;
-      ""|"-") add_note "$tool (see requirements.md)" ;;
-      *) add_pkg $p ;;
-    esac
-  done <<EOF
- $DEPS
-EOF
-
-  # Python imports (no CLI to probe).
-  local mod label a d f
-  _pyimport() { # <module> <label> <arch> <deb> <fed>
-    mod="$1"; label="$2"
-    if python3 -c "import $1" 2>/dev/null; then ok "$label"; return 0; fi
-    miss "$label"; missing=1
-    [ "$CHECK_ONLY" = "1" ] && return 0
-    a="$(pm_col "$3" "$4" "$5")"; [ -n "$a" ] && add_pkg $a
-  }
-  _pyimport websocket "python-websocket-client (translation bridge client)" \
-    python-websocket-client python3-websocket python3-websocket-client
-  _pyimport requests "python-requests (DeepL browser automation)" \
-    python-requests python3-requests python-requests
-  unset -f _pyimport
-
-  # Shared library with no CLI to probe: Ren'Py's GL renderer imports
-  # libXmu.so.6. Only native Ren'Py titles need it, so a soft note (not miss).
-  if ldconfig -p 2>/dev/null | grep -q 'libXmu\.so\.6'; then
-    ok "libXmu (native Ren'Py GL renderer)"
-  else
-    note "libXmu.so.6 not found — native Ren'Py titles can't bring up the GL renderer"
-    if [ "$CHECK_ONLY" = "0" ]; then
-      case "$PM" in
-        arch) add_pkg libxmu ;;
-        deb)  add_pkg libxmu6 ;;
-        fed)  add_pkg libXmu ;;
-        *)    add_note "libXmu (see requirements.md)" ;;
-      esac
-    fi
-  fi
-
-  # Chromium browser (DeepL CDP automation target).
-  if chromium_any_present; then
-    ok "chromium browser (translation CDP target)"
-  else
-    miss "chromium browser (translation needs one for DeepL automation)"
-    missing=1
-    if [ "$CHECK_ONLY" = "0" ]; then
-      case "$PM" in
-        arch|fed) add_pkg chromium ;;
-        deb)
-          if grep -qi ubuntu "$OS_RELEASE" 2>/dev/null; then
-            add_note "Chromium browser (Ubuntu's chromium is a snap; install Brave/Chromium from a repo or .deb)"
-          else
-            add_pkg chromium
-          fi ;;
-        *) add_note "Chromium browser" ;;
-      esac
-    fi
-  fi
-}
-
-step_gui_deps() {
-  step "GUI dependencies"
-  PYSIDE_PIP=0
-  if [ -f "$ROOT/translate/qml/Textbox.qml" ]; then
-    if python3 -c "import PySide6" 2>/dev/null; then
-      ok "PySide6"
-    else
-      miss "PySide6 (translation textbox)"; missing=1
-      if [ "$CHECK_ONLY" = "0" ]; then
-        case "$PM" in
-          arch) add_pkg pyside6 ;;
-          deb|fed) PYSIDE_PIP=1; add_pip PySide6; add_pkg python3-pip ;;
-          *) add_note "PySide6 (pip install PySide6)" ;;
-        esac
-      fi
-    fi
-  fi
-  if [ -f "$ROOT/translate/qml/Textbox.qml" ] && [ "$PYSIDE_PIP" = "0" ]; then
-    local qmldir qmlmiss m
-    qmldir="$(python3 -c "from PySide6.QtCore import QLibraryInfo; print(QLibraryInfo.path(QLibraryInfo.LibraryPath.QmlImportsPath))" 2>/dev/null || true)"
-    _qmlmod_ok() {
-      [ -d "$1/$2" ] || return 1
-      find "$1/$2" -maxdepth 1 \( -name 'qmldir' -o -name '*.so' \) -print -quit 2>/dev/null | grep -q .
-    }
-    qmlmiss=""
-    if [ -z "$qmldir" ]; then
-      qmlmiss="QtQuick Controls Layouts Dialogs Effects (no QML import path)"
-    else
-      for m in QtQuick QtQuick/Controls QtQuick/Layouts QtQuick/Dialogs QtQuick/Effects; do
-        _qmlmod_ok "$qmldir" "$m" || qmlmiss="$qmlmiss ${m##*/}"
-      done
-    fi
-    unset -f _qmlmod_ok
-    if [ -z "$qmlmiss" ]; then
-      ok "QtQuick QML modules (Controls/Layouts/Dialogs/Effects)"
-    else
-      miss "QML modules:$qmlmiss (the translation textbox needs them)"; missing=1
-      if [ "$CHECK_ONLY" = "0" ]; then
-        case "$PM" in
-          arch) add_pkg qt6-declarative ;;
-          deb) for m in qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
-                       qml6-module-qtquick-dialogs qml6-module-qtquick-effects; do
-                 pkg_available "$m" && add_pkg "$m"
-               done ;;
-          fed) pkg_available qt6-qtdeclarative && add_pkg qt6-qtdeclarative ;;
-          *) add_note "Qt6 QML modules (see requirements.md)" ;;
-        esac
-      fi
-    fi
-    # KDE Quick Controls style (optional): follows kdeglobals; else Fusion.
-    if [ -n "$qmldir" ] && [ -d "$qmldir/org/kde/desktop" ]; then
-      ok "KDE Quick Controls style (org.kde.desktop)"
-    else
-      note "org.kde.desktop QML style not found — the textbox falls back to Fusion"
-      if [ "$CHECK_ONLY" = "0" ]; then
-        case "$PM" in
-          arch) pkg_available qqc2-desktop-style && add_pkg qqc2-desktop-style ;;
-          deb)  pkg_available qqc2-desktop-style && add_pkg qqc2-desktop-style ;;
-          fed)  for m in kf6-qqc2-desktop-style qqc2-desktop-style; do
-                  pkg_available "$m" && { add_pkg "$m"; break; }
-                done ;;
-        esac
-      fi
-    fi
-    # Desktop-native helpers the GUI/textbox use when present (optional).
-    case "${XDG_CURRENT_DESKTOP:-${XDG_SESSION_DESKTOP:-}}" in
-      *[Kk][Dd][Ee]*)
-        command -v kdialog >/dev/null 2>&1 && ok "kdialog (native KDE file picker)" \
-          || note "kdialog not found — the GUI falls back to its own file picker"
-        if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-          { command -v qdbus6 >/dev/null 2>&1 || command -v qdbus >/dev/null 2>&1; } \
-            && ok "qdbus (textbox Top via KWin)" \
-            || note "qdbus/qdbus6 not found — textbox Top will be unavailable"
-        fi ;;
-      *[Gg][Nn][Oo][Mm][Ee]*)
-        command -v gnome-extensions >/dev/null 2>&1 && ok "gnome-extensions (textbox Top)" \
-          || note "gnome-extensions not found — textbox Top stays unsupported on GNOME Wayland" ;;
-    esac
-    unset qmldir qmlmiss m
-  fi
-  # gpui GUI: a runnable binary plus its X11/xkbcommon runtime libs (the ones
-  # the shipped binary links: libxkbcommon, libxkbcommon-x11, libxcb, libxcb-xkb).
-  if GUI_BIN="$(gui_binary_path)"; then
-    ok "gpui GUI binary ($GUI_BIN)"
-  else
-    note "gpui GUI binary missing from the checkout: gui/bin/$GUI_ASSET (ships with the source)"
-  fi
-  local gui_lib
-  for gui_lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb.so.1 libxcb-xkb.so.1; do
-    if ldconfig -p 2>/dev/null | grep -q "$gui_lib"; then
-      ok "$gui_lib"
-    else
-      miss "$gui_lib (gpui GUI)"; missing=1
-      if [ "$CHECK_ONLY" = "0" ]; then
-        case "$PM" in
-          arch) add_pkg libxkbcommon libxkbcommon-x11 libxcb ;;
-          deb) add_pkg libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-xkb1 ;;
-          fed) add_pkg libxkbcommon libxkbcommon-x11 libxcb ;;
-          *) add_note "libxkbcommon + libxkbcommon-x11 + libxcb (gpui GUI)" ;;
-        esac
-      fi
-    fi
-  done
-  if [ "${#PIP_PKGS[@]}" -gt 0 ] && [ "$CHECK_ONLY" = "0" ]; then
-    case "$PM" in deb|fed) add_pkg python3-pip ;; esac
-  fi
-}
-
-# ===========================================================================
-# gpui GUI binary (shipped prebuilt in the checkout)
-# ===========================================================================
-step_gui_binary() {
-  step "gpui GUI"
-  if GUI_BIN="$(gui_binary_path)"; then
-    ok "binary ready: $GUI_BIN"
-  else
-    miss "gpui GUI binary missing: gui/bin/$GUI_ASSET (ships with the source)"
-    note "restore it with: git checkout -- gui/bin"
-    missing=1
-  fi
-}
-
-step_umu() {
-  step "Proton runner (umu-launcher)"
-  if command -v umu-run >/dev/null 2>&1; then
-    ok "umu-run"
-  elif [ "$CHECK_ONLY" = "1" ]; then
-    note "umu-run not found (needed for the proton runner; see requirements.md)"
-  else
-    miss "umu-run (proton runner)"
-    case "$PM" in
-      arch)
-        if pacman -Si umu-launcher >/dev/null 2>&1; then
-          add_pkg umu-launcher
-          local present=0 p prov
-          for p in lib32-nvidia-utils lib32-vulkan-radeon lib32-vulkan-intel lib32-vulkan-nouveau \
-                   lib32-vulkan-swrast lib32-vulkan-virtio lib32-vulkan-broadcom lib32-vulkan-freedreno \
-                   lib32-vulkan-panfrost lib32-vulkan-asahi lib32-vulkan-dzn lib32-vulkan-gfxstream \
-                   lib32-vulkan-powervr; do
-            pacman -Q "$p" >/dev/null 2>&1 && { present=1; break; }
-          done
-          if [ "$present" = "0" ]; then
-            prov="$(lib32_provider_pkg)"
-            [ -n "$prov" ] && add_pkg "$prov" \
-              || add_note "lib32-vulkan-driver provider (pacman may ask; NVIDIA: lib32-nvidia-utils, AMD: lib32-vulkan-radeon, Intel: lib32-vulkan-intel)"
-          fi
-          unset present p prov
-        else
-          add_note "umu-launcher (enable [multilib] in /etc/pacman.conf, then re-run)"
-        fi ;;
-      deb) WANT_UMU_DEB=1 ;;
-      fed) WANT_UMU_RPM=1 ;;
-      *) add_note "umu-launcher (https://github.com/Open-Wine-Components/umu-launcher)" ;;
-    esac
-  fi
-}
-
-step_vkbasalt() {
-  step "vkBasalt (filter runtime)"
-  VKBASALT_ACTION=""
-  if vkbasalt_layer_present; then
-    ok "vkbasalt (system layer registered)"
-  elif [ "$CHECK_ONLY" = "1" ]; then
-    note "no system vkBasalt layer found (see requirements.md)"
-  elif [ "$PM" = "arch" ]; then
-    local vh=""
-    command -v yay >/dev/null 2>&1 && vh=yay
-    [ -z "$vh" ] && command -v paru >/dev/null 2>&1 && vh=paru
-    if [ -n "$vh" ] && "$vh" -Si vkbasalt >/dev/null 2>&1; then
-      VKBASALT_ACTION="aur"; VKBASALT_HELPER="$vh"
-    else
-      VKBASALT_ACTION="source"
-      add_pkg meson ninja glslang spirv-headers vulkan-headers pkgconf gcc libx11
-    fi
-    unset vh
-  else
-    if { [ "$PM" = "deb" ] && pkg_available vkbasalt && add_pkg vkbasalt; } \
-       || { [ "$PM" = "fed" ] && pkg_available vkBasalt && add_pkg vkBasalt; }; then
-      :
-    else
-      VKBASALT_ACTION="source"
-      case "$PM" in
-        deb) add_pkg meson ninja-build glslang-tools spirv-headers libvulkan-dev libx11-dev pkg-config build-essential ;;
-        fed) add_pkg meson ninja-build glslang spirv-headers vulkan-headers libX11-devel pkgconf gcc gcc-c++ ;;
-      esac
-    fi
-  fi
-}
-
-gamescope_sha() { awk 'NR==1 { print $3 }' "$ROOT/gamescope/base.txt" 2>/dev/null; }
-
-# Installed when the VERSION marker matches the pinned base: a bump in
-# gamescope/base.txt makes the next install.sh rebuild it.
-gamescope_installed() {
-  local v="$HOME/.local/lib/migaki/gamescope/VERSION"
-  [ -f "$v" ] && [ "$(cat "$v" 2>/dev/null)" = "$(gamescope_sha)" ]
-}
-
-step_gamescope_deps() {
-  # Build deps for the gamescope fork. Collected here (before the single
-  # install transaction) like step_vkbasalt's, because add_pkg only queues.
-  if gamescope_installed; then return 0; fi
-  [ "$CHECK_ONLY" = "0" ] || return 0
-  local pkgs p
-  case "$PM" in
-    arch) pkgs="meson ninja glslang vulkan-headers pkgconf gcc" ;;
-    deb)  pkgs="meson ninja-build glslang-tools libvulkan-dev pkg-config build-essential" ;;
-    fed)  pkgs="meson ninja-build glslang vulkan-headers pkgconf gcc gcc-c++" ;;
-    *)    add_note "gamescope build deps (meson, ninja, glslang, Vulkan headers, libXRes; see gamescope/README.md)"
-          return 0 ;;
-  esac
-  for p in $pkgs; do
-    if pkg_available "$p"; then add_pkg "$p"; else add_note "gamescope build dep '$p' not in your repos (upscale may stay unavailable)"; fi
-  done
-  # libXRes supplies the xres.pc meson looks for; the deb/fed names are
-  # unverified, so a miss only warns (the build step reports it).
-  case "$PM" in
-    arch) if pkg_available libxres; then add_pkg libxres; fi ;;
-    deb)  if pkg_available libxres-dev; then add_pkg libxres-dev
-          else add_note "libXRes dev headers (xres.pc; upscale may stay unavailable)"; fi ;;
-    fed)  if pkg_available libXres-devel; then add_pkg libXres-devel
-          else add_note "libXRes dev headers (xres.pc; upscale may stay unavailable)"; fi ;;
-  esac
-  unset p
-}
-
-step_gamescope() {
-  step "gamescope (CuNNy upscale filter)"
-  if gamescope_installed; then
-    ok "gamescope (CuNNy upscalers) already installed ($(cat "$HOME/.local/lib/migaki/gamescope/VERSION" 2>/dev/null))"
-    return 0
-  fi
-  if [ "$CHECK_ONLY" = "1" ]; then
-    note "gamescope (CuNNy upscalers) not installed — upscale unavailable (run ./install.sh)"
-    return 0
-  fi
-  if [ "$DRY_RUN" = "1" ]; then
-    note "would build gamescope with the CuNNy filter into ~/.local/lib/migaki/gamescope"
-    return 0
-  fi
-  # Non-fatal: without it games still launch, just unfiltered.
-  if bash "$ROOT/gamescope/build.sh" --prefix "$HOME/.local/lib/migaki/gamescope"; then
-    ok "gamescope (CuNNy upscalers) installed to ~/.local/lib/migaki/gamescope"
-  else
-    warn "gamescope build failed — games still launch, without the upscale filter."
-    # The queued NOTES were already printed before this step runs, so the
-    # actionable hint has to be a note of its own.
-    note "upscale unavailable: run gamescope/build.sh to see the failing dependency"
-  fi
-}
-
-confirm_and_install_packages() {
-  # One confirmation: print exactly what will be installed, then one transaction.
-  [ "$CHECK_ONLY" = "0" ] || return 0
-  local want_assets=0
-  { [ -n "${WANT_GUM_DEB:-}" ] || [ -n "${WANT_UMU_DEB:-}" ] || [ -n "${WANT_UMU_RPM:-}" ]; } && want_assets=1
-  if [ "${#PKGS[@]}" -gt 0 ] || [ "${#PIP_PKGS[@]}" -gt 0 ] || [ "$want_assets" = "1" ]; then
-    printf '\n'
-    if [ "$DRY_RUN" = "1" ]; then
-      printf '%sWould install%s%s:\n' "$C_BOLD" "$C_RESET" "${PM_NAME:+ ($PM_NAME)}"
-    else
-      printf '%sThe following will be installed%s%s:\n' "$C_BOLD" "$C_RESET" "${PM_NAME:+ ($PM_NAME)}"
-    fi
-    [ "${#PKGS[@]}" -gt 0 ] && printf '  %s\n' "${PKGS[@]}"
-    [ -n "${WANT_GUM_DEB:-}" ] && printf '  gum (.deb from charmbracelet/gum)\n'
-    [ -n "${WANT_UMU_DEB:-}" ] && printf '  umu-launcher (.deb, matches your Debian/Ubuntu)\n'
-    [ -n "${WANT_UMU_RPM:-}" ] && printf '  umu-launcher (.rpm, matches your Fedora)\n'
-    [ "${#PIP_PKGS[@]}" -gt 0 ] && printf '  %s (pip)\n' "${PIP_PKGS[@]}"
-    [ "$VKBASALT_ACTION" = "aur" ] && printf '  vkbasalt (AUR via %s)\n' "$VKBASALT_HELPER"
-    [ "$VKBASALT_ACTION" = "source" ] && printf '  vkbasalt (build from source into ~/.local)\n'
-    if [ "$DRY_RUN" = "1" ]; then
-      printf '  (dry run: nothing installed)\n'
-      return 0
-    fi
-    confirm "install all of the above?" || { note "skipped (re-run install.sh to add them later)"; return 0; }
-    local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-    command -v curl >/dev/null 2>&1 || pm_install_batch curl || true
-    if [ -n "${WANT_GUM_DEB:-}" ]; then
-      local a=""
-      if a="$(fetch_latest_asset charmbracelet/gum 'gum_[0-9.]+_amd64\.deb')" && download_asset charmbracelet/gum "$a" "$tmp"; then
-        PKG_FILES+=("$tmp/$a")
-      else
-        add_note "gum (release .deb download failed; see requirements.md)"
-      fi
-      unset a
-    fi
-    if [ -n "${WANT_UMU_DEB:-}" ]; then
-      local sfx re a
-      sfx="$(umu_deb_suffix)"
-      for re in "python3-umu-launcher_[^\"']*_amd64_${sfx}\.deb" "umu-launcher_[^\"']*_all_${sfx}\.deb"; do
-        a="$(fetch_latest_asset Open-Wine-Components/umu-launcher "$re")" || continue
-        download_asset Open-Wine-Components/umu-launcher "$a" "$tmp" && PKG_FILES+=("$tmp/$a")
-      done
-      [ "${#PKG_FILES[@]}" -gt 0 ] || add_note "umu-launcher (.deb download failed)"
-      unset sfx re a
-    fi
-    if [ -n "${WANT_UMU_RPM:-}" ]; then
-      local ver a
-      ver="$(fedora_major)"
-      a="$(fetch_latest_asset Open-Wine-Components/umu-launcher "umu-launcher-[^\"']*\.fc${ver}\.[^\"']*\.rpm")"
-      if [ -n "$a" ] && download_asset Open-Wine-Components/umu-launcher "$a" "$tmp"; then
-        PKG_FILES+=("$tmp/$a")
-      else
-        add_note "umu-launcher (.rpm for fc${ver} not found)"
-      fi
-      unset ver a
-    fi
-    pm_update
-    if [ "${#PKGS[@]}" -gt 0 ] || [ "${#PKG_FILES[@]}" -gt 0 ]; then
-      pm_install_batch "${PKGS[@]}" "${PKG_FILES[@]}" \
-        || warn "package install reported an error (continuing; re-run to retry)"
-    fi
-    local p
-    for p in "${PIP_PKGS[@]}"; do
-      python3 -m pip install --user "$p" 2>/dev/null \
-        || python3 -m pip install --user --break-system-packages "$p" 2>/dev/null \
-        || warn "pip install $p failed (GUI may not start)"
-    done
-    unset p
-    rm -rf "$tmp"; trap - EXIT; unset tmp
-  fi
-  if [ "${#NOTES[@]}" -gt 0 ]; then
-    printf '\n%smanual installs still needed:%s\n' "$C_BOLD" "$C_RESET"
-    printf '  %s\n' "${NOTES[@]}"
-  fi
-}
-
-step_vkbasalt_build() {
-  [ "$CHECK_ONLY" = "0" ] && [ "$DRY_RUN" = "0" ] || return 0
-  ! vkbasalt_layer_present || return 0
-  [ -n "$VKBASALT_ACTION" ] || return 0
-  if [ "$VKBASALT_ACTION" = "aur" ]; then
-    step "Building vkBasalt (AUR)"
-    "$VKBASALT_HELPER" -S --needed --noconfirm --answerclean None --answerdiff None vkbasalt \
-      || { warn "AUR install failed — falling back to source build."; VKBASALT_ACTION="source"; }
-  fi
-  if ! vkbasalt_layer_present && [ "$VKBASALT_ACTION" = "source" ]; then
-    if [ "$PM" = "arch" ] || [ "$PM" = "deb" ] || [ "$PM" = "fed" ]; then
-      step "Building vkBasalt from source (~/.local)"
-      local vbdir; vbdir="$(mktemp -d)"; trap 'rm -rf "$vbdir"' EXIT
-      git clone --depth 1 --recurse-submodules https://github.com/DadSchoorse/vkBasalt.git "$vbdir/vkbasalt" \
-        || { err "clone failed"; exit 1; }
-      export PATH="$HOME/.local/bin:$PATH"
-      meson setup "$vbdir/vkbasalt/build" "$vbdir/vkbasalt" --prefix="$HOME/.local" \
-        || { err "meson setup failed (missing build dep?)"; exit 1; }
-      ninja -C "$vbdir/vkbasalt/build" || { err "build failed"; exit 1; }
-      meson install -C "$vbdir/vkbasalt/build" || { err "install failed"; exit 1; }
-      local vklib="$HOME/.local/lib/libvkbasalt.so"
-      local vkjson="$HOME/.local/share/vulkan/implicit_layer.d/vkBasalt.json"
-      [ -f "$vklib" ] || { err "expected $vklib after install"; exit 1; }
-      [ -f "$vkjson" ] && sed -i -e "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"$vklib\"|" "$vkjson"
-      unset vklib vkjson
-      rm -rf "$vbdir"; trap - EXIT; unset vbdir
-      mkdir -p "$HOME/.local/share/vkBasalt"
-      touch "$HOME/.local/share/vkBasalt/.migaki-installed"
-      mkdir -p "$HOME/.config/migaki"
-      config_set_key layer_dir "$HOME/.local/share/vulkan/implicit_layer.d"
-      ok "vkbasalt built + installed to ~/.local (layer_dir recorded in config.json)"
-    else
-      warn "install vkBasalt manually (see requirements.md), then re-run install.sh."
-    fi
-  fi
-}
-
-step_proton() {
-  step "Proton (verified build)"
-  local CACHYOS_PROTON_NAME="Proton-CachyOS Latest"
-  local CACHYOS_PROTON_DIR="$HOME/.local/share/Steam/compatibilitytools.d/$CACHYOS_PROTON_NAME"
-  if [ -x "$CACHYOS_PROTON_DIR/proton" ]; then
-    ok "$CACHYOS_PROTON_NAME"
-  elif [ "$CHECK_ONLY" = "1" ]; then
-    note "$CACHYOS_PROTON_NAME not found (recommended; umu falls back to UMU-Proton)"
-  elif [ "$DRY_RUN" = "1" ]; then
-    note "would offer to install $CACHYOS_PROTON_NAME (~1GB)"
-  elif confirm "install $CACHYOS_PROTON_NAME (verified Proton; ~1GB download)?"; then
-    if install_cachyos_proton "$CACHYOS_PROTON_DIR" "$CACHYOS_PROTON_NAME"; then
-      seed_proton_default "$CACHYOS_PROTON_DIR"
-    else
-      warn "$CACHYOS_PROTON_NAME install failed — continuing."
-      note "umu will auto-fetch UMU-Proton on first launch; re-run install.sh to retry"
-    fi
-  else
-    note "skipped (umu will auto-fetch UMU-Proton on first launch)"
-  fi
-}
-
-install_cachyos_proton() { # <dest-dir> <name>
-  local dest="$1" name="$2" t tag asset base v3="" tmp sha src
-  for t in curl tar; do
-    command -v "$t" >/dev/null 2>&1 || { err "'$t' needed for this step"; return 1; }
-  done
-  tag="$(gh_latest_tag CachyOS/proton-cachyos)"
-  [ -n "$tag" ] || { err "could not resolve latest proton-cachyos release"; return 1; }
-  note "latest proton-cachyos: $tag"
-  if grep -q avx2 /proc/cpuinfo 2>/dev/null && grep -q bmi2 /proc/cpuinfo 2>/dev/null; then v3="_v3"; fi
-  asset="proton-${tag}-x86_64${v3}.tar.xz"
-  base="https://github.com/CachyOS/proton-cachyos/releases/download/${tag}"
-  if ! curl -sfI --max-time 30 -o /dev/null "$base/$asset" >/dev/null 2>&1; then
-    note "$asset not found, resolving from release page..."
-    local archive_re="proton-cachyos-[0-9][^\"'/ ]*x86_64${v3}\.tar\.xz"
-    asset="$(curl -sL --max-time 30 \
-      "https://github.com/CachyOS/proton-cachyos/releases/expanded_assets/${tag}" \
-      | grep -oE "$archive_re" | sort -u | tail -n1)"
-    [ -n "$asset" ] || { err "no x86_64${v3} proton-cachyos asset for $tag"; return 1; }
-  fi
-  note "downloading $asset (~1GB, one time)..."
-  tmp="$(mktemp -d)"
-  curl -L -C - --retry 5 --retry-all-errors --speed-limit 10240 --speed-time 30 \
-    -o "$tmp/$asset" "$base/$asset" || { err "download failed"; rm -rf "$tmp"; return 1; }
-  [ -s "$tmp/$asset" ] || { err "empty download"; rm -rf "$tmp"; return 1; }
-  sha="${asset%.tar.*}.sha512sum"
-  if curl -sL --max-time 60 -o "$tmp/$sha" "$base/$sha"; then
-    ( cd "$tmp" && sha512sum -c "$sha" ) \
-      || { err "checksum mismatch (redownload or check the release page)"; rm -rf "$tmp"; return 1; }
-  else
-    warn "no checksum published, skipping verification"
-  fi
-  tar -xf "$tmp/$asset" -C "$tmp" || { err "extract failed"; rm -rf "$tmp"; return 1; }
-  src="$(find "$tmp" -maxdepth 2 -name proton -type f | head -n 1)"
-  [ -n "$src" ] || { err "extracted tree has no proton entrypoint"; rm -rf "$tmp"; return 1; }
-  src="$(dirname "$src")"
-  mkdir -p "$(dirname "$dest")"
-  rm -rf "$dest"
-  mv "$src" "$dest"
-  rm -rf "$tmp"
-  [ -x "$dest/proton" ] || { err "install landed wrong"; return 1; }
-  ok "$name installed."
-}
-
-seed_proton_default() { # <dest-dir>
-  python3 - "$HOME/.config/migaki/config.json" "$1" <<'EOF'
-import json, os, sys
-p, proton = sys.argv[1], sys.argv[2]
-if not proton or not os.path.isdir(proton):
-    sys.exit(0)
-try:
-    d = json.load(open(p))
-    if not isinstance(d, dict):
-        d = {}
-except (OSError, ValueError):
-    d = {}
-if not d.get("proton"):
-    d["proton"] = proton
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    json.dump(d, open(p, "w"), indent=2)
-    print("seeded config proton default: " + os.path.basename(proton))
-EOF
-}
-
-step_rpgmaker() {
-  step "RPGMaker runner (optional)"
-  if command -v rpgmaker-linux >/dev/null 2>&1; then
-    ok "rpgmaker-linux ($(rpgmaker-linux --version 2>/dev/null | head -n 1))"
-  elif [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
-    note "rpgmaker-linux not installed (needed for the rpgmaker runner)"
-  elif confirm "install rpgmaker-linux support? (downloads NW.js runtimes, several hundred MB)"; then
-    local t
-    for t in curl tar; do
-      command -v "$t" >/dev/null 2>&1 || { err "'$t' needed for this step"; return 1; }
-    done
-    local arch ver tarball rurl rdir rsub
-    arch="$(uname -m | sed -e 's/armv7l/armhf/g')"
-    ver="${RPGMAKER_VERSION:-1.1.9}"
-    tarball="rpgmakerlinux-${arch}-v${ver}.tar.gz"
-    rurl="https://github.com/bakustarver/rpgmakermlinux-cicpoffs/releases/download/v${ver}/${tarball}"
-    rdir="$(mktemp -d)"; trap 'rm -rf "$rdir"' EXIT
-    note "downloading ${tarball}..."
-    curl -fL --retry 3 -o "$rdir/$tarball" "$rurl" || { err "download failed"; exit 1; }
-    [ -s "$rdir/$tarball" ] || { err "empty download"; exit 1; }
-    tar -xf "$rdir/$tarball" -C "$rdir" || { err "extract failed"; exit 1; }
-    rsub="$(find "$rdir" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
-    [ -x "$rsub/install.sh" ] || { err "bundled installer not found"; exit 1; }
-    ( cd "$rsub" && ./install.sh ) || { err "rpgmaker-linux installer failed"; exit 1; }
-    rm -rf "$rdir"; trap - EXIT
-    command -v rpgmaker-linux >/dev/null 2>&1 && ok "rpgmaker-linux installed." \
-      || warn "install finished but rpgmaker-linux not on PATH (restart shell?)"
-  else
-    note "skipped — proton/native runners are unaffected."
-  fi
-}
-
-step_shaders() {
-  step "Shaders (Restore + Clear)"
-  local dst="$HOME/.local/share/gamescope/reshade/Shaders" f
-  mkdir -p "$dst"
-  for f in "$ROOT"/shaders/Anime4K_Restore_*.fx "$ROOT"/shaders/ClearColor.fx; do
-    [ -f "$f" ] && cp "$f" "$dst/"
-  done
-  [ -f "$ROOT/shaders/presets.json" ] && cp "$ROOT/shaders/presets.json" "$dst/"
-  ok "deployed to $dst"
-}
-
-step_config() {
-  step "Configuration"
-  mkdir -p "$HOME/.config/migaki"
-  if [ ! -f "$HOME/.config/migaki/config.json" ]; then
-    echo '{"_note":"optional overrides: prefix, proton, layer_dir, shader_dir, wow64"}' > "$HOME/.config/migaki/config.json"
-    ok "seeded ~/.config/migaki/config.json"
-  else
-    ok "kept existing ~/.config/migaki/config.json"
-  fi
-}
-
-step_textbox_exec() {
-  [ -x "$ROOT/translate/textbox.py" ] && return 0
-  miss "translate/textbox.py is not executable"
-  missing=1
-  [ "$CHECK_ONLY" = "0" ] && [ "$DRY_RUN" = "0" ] || return 0
-  chmod +x "$ROOT/translate/textbox.py" && ok "fixed with chmod +x" || warn "chmod failed"
-}
-
-step_translation() {
-  step "VN translation (Textractor + DeepL)"
-  # Seed per-file settings from samples (first run only; never overwrite).
-  if [ ! -f "$ROOT/translate/config.json" ] && [ -f "$ROOT/translate/config.json.sample" ]; then
-    cp "$ROOT/translate/config.json.sample" "$ROOT/translate/config.json"
-    ok "seeded translate/config.json"
-  fi
-  if [ ! -f "$ROOT/translate/translate.json" ] && [ -f "$ROOT/translate/translate.json.sample" ]; then
-    cp "$ROOT/translate/translate.json.sample" "$ROOT/translate/translate.json"
-    ok "seeded translate/translate.json"
-  fi
-  # Pick + smoke-test a Chromium for DeepL automation (never clobbers a valid pick).
-  local cfg_browser
-  cfg_browser="$(python3 -c "import json; print(json.load(open('$ROOT/translate/config.json')).get('brave_bin',''))" 2>/dev/null || true)"
-  if chromium_is "$cfg_browser"; then
-    ok "translation browser: $cfg_browser (configured)"
-  elif pick_chromium; then
-    translate_set_key brave_bin "$TRANSLATE_BROWSER_PICK"
-    ok "translation browser: $TRANSLATE_BROWSER_PICK (CDP smoke-tested)"
-  else
-    warn "no Chromium browser found — DeepL automation needs one."
-  fi
-  unset cfg_browser TRANSLATE_BROWSER_PICK
-  TRANSLATE_BRIDGE="${TRANSLATE_BRIDGE:-fixed}"
-  if confirm "install VN translation support (Textractor hook + DeepL bridge)?"; then
-    if install__fetch_vendor --bridge "$TRANSLATE_BRIDGE" \
-       && install__provision_textractor --bridge "$TRANSLATE_BRIDGE"; then
-      ok "translation support installed"
-    else
-      warn "translation install failed (see above); re-run install.sh to retry"
-    fi
-  else
-    note "skipped translation support (re-run install.sh to add later)"
-  fi
-}
-
-step_top() {
-  step "Textbox always-on-top"
-  local wayland=0 desk
-  case "${XDG_SESSION_TYPE:-}" in wayland) wayland=1 ;; esac
-  [ -n "${WAYLAND_DISPLAY:-}" ] && wayland=1
-  desk="$(printf '%s' "${XDG_CURRENT_DESKTOP:-${XDG_SESSION_DESKTOP:-}}" | tr '[:lower:]' '[:upper:]')"
-  if [ "$wayland" = "0" ]; then
-    ok "X11 keep-above hint (native)"
-    return 0
-  fi
-  case "$desk" in
-    *HYPRLAND*)
-      ok "Hyprland (hyprctl pin/bring-to-top)"
-      command -v hyprctl >/dev/null 2>&1 || warn "hyprctl not found; Top will be unavailable" ;;
-    *KDE*)
-      ok "KDE KWin keep-above (script over qdbus6)"
-      { command -v qdbus6 >/dev/null 2>&1 || command -v qdbus >/dev/null 2>&1; } \
-        || warn "qdbus6 not found; Top will be unavailable" ;;
-    *GNOME*)
-      ok "GNOME Wayland (Shell extension required)"
-      install_gnome_top_extension ;;
-    *)
-      note "unavailable on this Wayland compositor (Float still applies)" ;;
-  esac
-}
-
-install_gnome_top_extension() {
-  local src="$ROOT/translate/gnome-extension/vn-textbox-top@migaki"
-  local dst="$HOME/.local/share/gnome-shell/extensions/vn-textbox-top@migaki"
-  [ -d "$src" ] || return 0
-  if ! command -v gnome-extensions >/dev/null 2>&1; then
-    note "gnome-extensions CLI missing; textbox Top stays unsupported"
-    return 0
-  fi
-  if [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
-    note "would install GNOME Shell extension vn-textbox-top@migaki"
-    return 0
-  fi
-  if ! confirm "install the GNOME Shell extension for textbox always-on-top? (may need re-login)"; then
-    note "skipped; textbox Top stays unsupported on GNOME Wayland"
-    return 0
-  fi
-  # Remove the pre-rename extension (uuid changed with the project rename).
-  local old="$HOME/.local/share/gnome-shell/extensions/vn-textbox-top@anime4k"
-  if [ -d "$old" ]; then
-    gnome-extensions disable vn-textbox-top@anime4k 2>/dev/null || true
-    rm -rf "$old"
-  fi
-  mkdir -p "$dst"
-  cp -f "$src/metadata.json" "$src/extension.js" "$dst/" 2>/dev/null || true
-  if gnome-extensions enable vn-textbox-top@migaki 2>/dev/null; then
-    ok "enabled vn-textbox-top@migaki (log out/in if it does not activate)"
-  else
-    note "installed; enable it: gnome-extensions enable vn-textbox-top@migaki"
-  fi
-}
+VKBASALT_ACTION=""
+VKBASALT_HELPER=""
+WANT_GUM_DEB=""
+WANT_UMU_DEB=""
+WANT_UMU_RPM=""
 
 step_migrate() {
-  # One-time move of pre-rename (anime4k) state to the migaki paths. Runs only
-  # when the old path exists and the new one does not, so it is safe to re-run.
-  if [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
-    [ -d "$HOME/.config/anime4k" ] && \
-      note "would migrate ~/.config, ~/.cache, ~/.local/share from anime4k to migaki"
-    return 0
-  fi
+  [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ] && return 0
   local moved=0 pair old new
   for pair in \
     "$HOME/.config/anime4k:$HOME/.config/migaki" \
@@ -1306,173 +624,689 @@ step_migrate() {
       mv "$old" "$new" && moved=1
     fi
   done
-  # vkBasalt source-build sentinel.
   local sdir="$HOME/.local/share/vkBasalt"
   if [ -f "$sdir/.anime4k-installed" ] && [ ! -f "$sdir/.migaki-installed" ]; then
     mv "$sdir/.anime4k-installed" "$sdir/.migaki-installed" && moved=1
   fi
-  [ "$moved" = "1" ] && ok "migrated anime4k config/cache/prefixes to migaki"
+  [ "$moved" = "1" ] && ok "migrated legacy anime4k state to migaki"
   return 0
 }
 
-step_symlinks() {
-  step "Command symlinks"
-  [ "$SYMLINK" = "1" ] || { note "skipped (--no-symlink)"; return 0; }
-  mkdir -p "$HOME/.local/bin"
-  # Pre-rename symlinks are replaced by the migaki ones below.
-  rm -f "$HOME/.local/bin/anime4k" "$HOME/.local/bin/anime4k-gui"
-  # A moved/renamed checkout leaves dangling links (targets are absolute):
-  # report before repointing so a broken migaki is never silent.
-  local l p
-  for l in migaki migaki-gui vn-launch vn-textbox vn-translate; do
-    p="$HOME/.local/bin/$l"
-    if [ -L "$p" ] && [ ! -e "$p" ]; then
-      note "$l was dangling (-> $(readlink "$p")); repointing to $ROOT"
+step_deps() {
+  step "Core dependencies"
+  local tool pkgs arch_p deb_p fed_p p rest present_tools=()
+  while IFS=: read -r tool pkgs; do
+    tool="${tool//[[:space:]]/}"
+    [ -z "$tool" ] && continue
+    if command -v "$tool" >/dev/null 2>&1; then
+      present_tools+=("$tool")
+      continue
+    fi
+    miss "$tool"
+    missing=1
+    [ "$CHECK_ONLY" = "1" ] && continue
+    arch_p="${pkgs%%|*}"; rest="${pkgs#*|}"; deb_p="${rest%%|*}"; fed_p="${rest##*|}"
+    p="$(pm_col "$arch_p" "$deb_p" "$fed_p")"
+    case "$p" in
+      "@gum") [ "$PM" = "deb" ] && WANT_GUM_DEB=1 || add_pkg gum ;;
+      "@glxinfo")
+        case "$PM" in
+          arch|deb) add_pkg mesa-utils ;;
+          fed) pkg_available glx-utils && add_pkg glx-utils || { pkg_available mesa-demos && add_pkg mesa-demos || add_note "glxinfo"; } ;;
+          *) add_note "glxinfo (mesa-utils / mesa-demos)" ;;
+        esac ;;
+      "@pip:"*) add_pip "${p#@pip:}" ;;
+      ""|"-") add_note "$tool (see requirements.md)" ;;
+      *) add_pkg $p ;;
+    esac
+  done <<< "$DEPS"
+  [ "${#present_tools[@]}" -gt 0 ] && ok "tools: ${present_tools[*]}"
+
+  local mod label a
+  _pyimport() {
+    mod="$1"; label="$2"
+    if python3 -c "import $mod" 2>/dev/null; then ok "$label"; return 0; fi
+    miss "$label"; missing=1
+    [ "$CHECK_ONLY" = "1" ] && return 0
+    a="$(pm_col "$3" "$4" "$5")"; [ -n "$a" ] && add_pkg $a
+  }
+  _pyimport websocket "python-websocket-client" python-websocket-client python3-websocket python3-websocket-client
+  _pyimport requests  "python-requests"         python-requests python3-requests python-requests
+  unset -f _pyimport
+
+  if ldconfig -p 2>/dev/null | grep -q 'libXmu\.so\.6'; then
+    ok "libXmu (native Ren'Py GL)"
+  elif [ "$CHECK_ONLY" = "0" ]; then
+    case "$PM" in
+      arch) add_pkg libxmu ;;
+      deb)  add_pkg libxmu6 ;;
+      fed)  add_pkg libXmu ;;
+      *)    add_note "libXmu (native Ren'Py GL)" ;;
+    esac
+  fi
+
+  if chromium_any_present; then
+    ok "Chromium browser (DeepL CDP)"
+  else
+    miss "Chromium browser (DeepL CDP)"; missing=1
+    if [ "$CHECK_ONLY" = "0" ]; then
+      case "$PM" in
+        arch|fed) add_pkg chromium ;;
+        deb) grep -qi ubuntu "$OS_RELEASE" 2>/dev/null \
+               && add_note "Chromium/Brave (.deb — Ubuntu snap lacks CDP)" \
+               || add_pkg chromium ;;
+        *) add_note "Chromium browser" ;;
+      esac
+    fi
+  fi
+}
+
+step_gui_deps() {
+  step "Qt Quick GUI & Textbox dependencies"
+  local gui_tool
+  for gui_tool in cmake g++; do
+    if command -v "$gui_tool" >/dev/null 2>&1; then
+      ok "$gui_tool"
+    else
+      miss "$gui_tool"; missing=1
+      if [ "$CHECK_ONLY" = "0" ]; then
+        case "$PM" in
+          arch) [ "$gui_tool" = "cmake" ] && add_pkg cmake || add_pkg base-devel ;;
+          deb)  [ "$gui_tool" = "cmake" ] && add_pkg cmake || add_pkg build-essential ;;
+          fed)  [ "$gui_tool" = "cmake" ] && add_pkg cmake || add_pkg gcc-c++ ;;
+          *)    add_note "$gui_tool" ;;
+        esac
+      fi
     fi
   done
+
+  if [ -f /usr/lib/cmake/Qt6/Qt6Config.cmake ] \
+     || [ -f /usr/lib64/cmake/Qt6/Qt6Config.cmake ] \
+     || [ -f /usr/lib/x86_64-linux-gnu/cmake/Qt6/Qt6Config.cmake ] \
+     || command -v qmake6 >/dev/null 2>&1; then
+    ok "Qt6 development packages (Base / Quick / SVG / Wayland)"
+  else
+    miss "Qt6 development packages"; missing=1
+    if [ "$CHECK_ONLY" = "0" ]; then
+      case "$PM" in
+        arch) add_pkg qt6-base qt6-declarative qt6-svg qt6-wayland ;;
+        deb)  for m in qt6-base-dev qt6-declarative-dev libqt6svg6-dev qt6-wayland \
+                       qml6-module-qtquick qml6-module-qtquick-controls \
+                       qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+                       qml6-module-qtquick-window; do
+                pkg_available "$m" && add_pkg "$m"
+              done ;;
+        fed)  add_pkg qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtwayland ;;
+        *)    add_note "Qt6 base/declarative/svg/wayland dev packages" ;;
+      esac
+    fi
+  fi
+
+  if [ -f "$ROOT/translate/qml/Textbox.qml" ]; then
+    if python3 -c "import PySide6" 2>/dev/null; then
+      ok "PySide6 (translation textbox)"
+    else
+      note "PySide6 absent — needed only for the live translation textbox"
+      if [ "$CHECK_ONLY" = "0" ]; then
+        case "$PM" in
+          arch) add_pkg pyside6 ;;
+          deb|fed) add_pip PySide6; add_pkg python3-pip ;;
+          *) add_note "PySide6 (pip install PySide6)" ;;
+        esac
+      fi
+    fi
+  fi
+
+  if [ "${#PIP_PKGS[@]}" -gt 0 ] && [ "$CHECK_ONLY" = "0" ]; then
+    case "$PM" in deb|fed) add_pkg python3-pip ;; esac
+  fi
+}
+
+step_runtime_deps() {
+  step "Runners & filter runtime (umu, vkBasalt, gamescope deps)"
+  # umu-launcher
+  if command -v umu-run >/dev/null 2>&1; then
+    ok "umu-run"
+  elif [ "$CHECK_ONLY" = "1" ]; then
+    note "umu-run not installed (needed for Proton runner)"
+  else
+    miss "umu-run"
+    case "$PM" in
+      arch)
+        if pacman -Si umu-launcher >/dev/null 2>&1; then
+          add_pkg umu-launcher
+          local present=0 p prov
+          for p in lib32-nvidia-utils lib32-vulkan-radeon lib32-vulkan-intel lib32-vulkan-nouveau lib32-vulkan-swrast; do
+            pacman -Q "$p" >/dev/null 2>&1 && { present=1; break; }
+          done
+          if [ "$present" = "0" ]; then
+            prov="$(lib32_provider_pkg)"
+            [ -n "$prov" ] && add_pkg "$prov" || add_note "lib32-vulkan-driver provider"
+          fi
+        else
+          add_note "umu-launcher (enable [multilib] in /etc/pacman.conf)"
+        fi ;;
+      deb) WANT_UMU_DEB=1 ;;
+      fed) WANT_UMU_RPM=1 ;;
+      *)   add_note "umu-launcher (https://github.com/Open-Wine-Components/umu-launcher)" ;;
+    esac
+  fi
+
+  # vkBasalt
+  if vkbasalt_layer_present; then
+    ok "vkBasalt layer registered"
+  elif [ "$CHECK_ONLY" = "1" ]; then
+    note "vkBasalt layer not found"
+  elif [ "$PM" = "arch" ]; then
+    local vh=""
+    command -v yay >/dev/null 2>&1 && vh=yay
+    [ -z "$vh" ] && command -v paru >/dev/null 2>&1 && vh=paru
+    if [ -n "$vh" ] && "$vh" -Si vkbasalt >/dev/null 2>&1; then
+      VKBASALT_ACTION="aur"; VKBASALT_HELPER="$vh"
+      note "vkBasalt queued via $vh (AUR)"
+    else
+      VKBASALT_ACTION="source"
+      add_pkg meson ninja glslang spirv-headers vulkan-headers pkgconf gcc libx11
+      note "vkBasalt queued for source build (~/.local)"
+    fi
+  else
+    if { [ "$PM" = "deb" ] && pkg_available vkbasalt && add_pkg vkbasalt; } \
+       || { [ "$PM" = "fed" ] && pkg_available vkBasalt && add_pkg vkBasalt; }; then
+      note "vkBasalt queued from distro repo"
+    else
+      VKBASALT_ACTION="source"
+      case "$PM" in
+        deb) add_pkg meson ninja-build glslang-tools spirv-headers libvulkan-dev libx11-dev pkg-config build-essential ;;
+        fed) add_pkg meson ninja-build glslang spirv-headers vulkan-headers libX11-devel pkgconf gcc gcc-c++ ;;
+      esac
+    fi
+  fi
+
+  # gamescope build deps (only when not yet installed at pinned commit)
+  if ! gamescope_installed && [ "$CHECK_ONLY" = "0" ]; then
+    local pkgs p
+    case "$PM" in
+      arch) pkgs="meson ninja glslang vulkan-headers pkgconf gcc cmake libxres wayland wayland-protocols libdisplay-info libliftoff libeis sdl2 libxcomposite libxdamage libxrender libxtst libxxf86vm libcap stb glm hwdata luajit pipewire" ;;
+      deb)  pkgs="meson ninja-build glslang-tools libvulkan-dev pkg-config build-essential cmake libxres-dev libwayland-dev wayland-protocols libdisplay-info-dev libliftoff-dev libeis-dev libsdl2-dev libxcomposite-dev libxdamage-dev libxrender-dev libxtst-dev libxxf86vm-dev libcap-dev libstb-dev libglm-dev hwdata libluajit-5.1-dev libpipewire-0.3-dev" ;;
+      fed)  pkgs="meson ninja-build glslang vulkan-headers pkgconf gcc gcc-c++ cmake libXres-devel wayland-devel wayland-protocols-devel libdisplay-info-devel libliftoff-devel libeis-devel SDL2-devel libXcomposite-devel libXdamage-devel libXrender-devel libXtst-devel libXxf86vm-devel libcap-devel stb-devel glm-devel hwdata luajit-devel pipewire-devel" ;;
+      *)    pkgs=""; add_note "gamescope build deps (see gamescope/README.md)" ;;
+    esac
+    for p in $pkgs; do
+      pkg_available "$p" && add_pkg "$p" || true
+    done
+  fi
+}
+
+gamescope_sha() { awk 'NR==1 { print $3 }' "$ROOT/gamescope/base.txt" 2>/dev/null; }
+gamescope_installed() {
+  local v="$HOME/.local/lib/migaki/gamescope/VERSION"
+  [ -f "$v" ] && [ "$(cat "$v" 2>/dev/null)" = "$(gamescope_sha)" ]
+}
+
+confirm_and_install_packages() {
+  [ "$CHECK_ONLY" = "0" ] || return 0
+  local want_assets=0
+  { [ -n "$WANT_GUM_DEB" ] || [ -n "$WANT_UMU_DEB" ] || [ -n "$WANT_UMU_RPM" ]; } && want_assets=1
+  if [ "${#PKGS[@]}" -eq 0 ] && [ "${#PIP_PKGS[@]}" -eq 0 ] && [ "$want_assets" = "0" ] && [ -z "$VKBASALT_ACTION" ]; then
+    return 0
+  fi
+
+  local heading="Packages to install"
+  [ "$DRY_RUN" = "1" ] && heading="Dry-run plan"
+  box_start "${heading}${PM_NAME:+ ($PM_NAME)}"
+  [ "${#PKGS[@]}" -gt 0 ] && box_line "repo: ${PKGS[*]}"
+  [ -n "$WANT_GUM_DEB" ] && box_line "release: gum (.deb)"
+  [ -n "$WANT_UMU_DEB" ] && box_line "release: umu-launcher (.deb)"
+  [ -n "$WANT_UMU_RPM" ] && box_line "release: umu-launcher (.rpm)"
+  [ "${#PIP_PKGS[@]}" -gt 0 ] && box_line "pip: ${PIP_PKGS[*]}"
+  [ "$VKBASALT_ACTION" = "aur" ] && box_line "AUR: vkbasalt (via $VKBASALT_HELPER)"
+  [ "$VKBASALT_ACTION" = "source" ] && box_line "source: vkBasalt -> ~/.local"
+  box_end
+
+  [ "$DRY_RUN" = "1" ] && return 0
+  confirm "Install these packages?" || { note "skipped package transaction"; return 0; }
+
+  local tmp; tmp="$(mktemp -d)"
+  command -v curl >/dev/null 2>&1 || pm_install_batch curl || true
+  if [ -n "$WANT_GUM_DEB" ]; then
+    local a=""
+    if a="$(fetch_latest_asset charmbracelet/gum 'gum_[0-9.]+_amd64\.deb')" && download_asset charmbracelet/gum "$a" "$tmp"; then
+      PKG_FILES+=("$tmp/$a")
+    else
+      add_note "gum (.deb download failed)"
+    fi
+  fi
+  if [ -n "$WANT_UMU_DEB" ]; then
+    local sfx re a; sfx="$(umu_deb_suffix)"
+    for re in "python3-umu-launcher_[^\"']*_amd64_${sfx}\.deb" "umu-launcher_[^\"']*_all_${sfx}\.deb"; do
+      a="$(fetch_latest_asset Open-Wine-Components/umu-launcher "$re")" || continue
+      download_asset Open-Wine-Components/umu-launcher "$a" "$tmp" && PKG_FILES+=("$tmp/$a")
+    done
+  fi
+  if [ -n "$WANT_UMU_RPM" ]; then
+    local ver a; ver="$(fedora_major)"
+    a="$(fetch_latest_asset Open-Wine-Components/umu-launcher "umu-launcher-[^\"']*\.fc${ver}\.[^\"']*\.rpm")" || true
+    [ -n "$a" ] && download_asset Open-Wine-Components/umu-launcher "$a" "$tmp" && PKG_FILES+=("$tmp/$a")
+  fi
+
+  pm_update
+  if [ "${#PKGS[@]}" -gt 0 ] || [ "${#PKG_FILES[@]}" -gt 0 ]; then
+    pm_install_batch "${PKGS[@]}" "${PKG_FILES[@]}" || warn "package install reported errors"
+  fi
+  local p
+  for p in "${PIP_PKGS[@]}"; do
+    python3 -m pip install --user "$p" 2>/dev/null \
+      || python3 -m pip install --user --break-system-packages "$p" 2>/dev/null \
+      || warn "pip install $p failed"
+  done
+  rm -rf "$tmp"
+}
+
+step_gui_build() {
+  step "Build native Qt Quick GUI"
+  [ -f "$ROOT/gui/CMakeLists.txt" ] || { note "gui/CMakeLists.txt missing"; return 0; }
+  if [ "$CHECK_ONLY" = "1" ]; then
+    GUI_BIN="$(gui_binary_path || true)"
+    [ -n "$GUI_BIN" ] && ok "GUI ready: $GUI_BIN" || note "GUI not compiled yet (run ./install.sh)"
+    return 0
+  fi
+  if [ "$DRY_RUN" = "1" ]; then
+    note "would build gui/ via CMake into gui/build/migaki-gui"
+    return 0
+  fi
+  if ! command -v cmake >/dev/null 2>&1; then
+    warn "cmake missing — skipping GUI build"
+    missing=1
+    return 0
+  fi
+  if run_logged "Compiling Qt Quick GUI (CMake)" bash -c \
+    "cmake -S '$ROOT/gui' -B '$ROOT/gui/build' -DCMAKE_BUILD_TYPE=Release && cmake --build '$ROOT/gui/build' -j\$(nproc 2>/dev/null || echo 4)"; then
+    GUI_BIN="$(gui_binary_path || true)"
+  else
+    warn "GUI build failed — TUI still works"
+    missing=1
+  fi
+}
+
+step_vkbasalt_build() {
+  step "vkBasalt layer"
+  if vkbasalt_layer_present; then ok "vkBasalt ready"; return 0; fi
+  if [ "$CHECK_ONLY" = "1" ]; then note "vkBasalt not installed"; return 0; fi
+  if [ "$DRY_RUN" = "1" ]; then note "vkBasalt would be installed"; return 0; fi
+  [ -n "$VKBASALT_ACTION" ] || return 0
+
+  if [ "$VKBASALT_ACTION" = "aur" ]; then
+    "$VKBASALT_HELPER" -S --needed --noconfirm --answerclean None --answerdiff None vkbasalt \
+      || { warn "AUR install failed — falling back to source build"; VKBASALT_ACTION="source"; }
+  fi
+  if ! vkbasalt_layer_present && [ "$VKBASALT_ACTION" = "source" ]; then
+    local vbdir; vbdir="$(mktemp -d)"
+    if run_logged "Building vkBasalt from source (~/.local)" bash -c "
+      set -e
+      git clone --depth 1 --recurse-submodules https://github.com/DadSchoorse/vkBasalt.git '$vbdir/vkbasalt'
+      export PATH=\"\$HOME/.local/bin:\$PATH\"
+      meson setup '$vbdir/vkbasalt/build' '$vbdir/vkbasalt' --prefix=\"\$HOME/.local\"
+      ninja -C '$vbdir/vkbasalt/build'
+      meson install -C '$vbdir/vkbasalt/build'
+    "; then
+      local vklib="$HOME/.local/lib/libvkbasalt.so"
+      local vkjson="$HOME/.local/share/vulkan/implicit_layer.d/vkBasalt.json"
+      [ -f "$vkjson" ] && [ -f "$vklib" ] && sed -i -e "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"$vklib\"|" "$vkjson"
+      mkdir -p "$HOME/.local/share/vkBasalt" "$HOME/.config/migaki"
+      touch "$HOME/.local/share/vkBasalt/.migaki-installed"
+      config_set_key layer_dir "$HOME/.local/share/vulkan/implicit_layer.d"
+      ok "vkBasalt installed to ~/.local"
+    else
+      warn "vkBasalt source build failed"
+    fi
+    rm -rf "$vbdir"
+  fi
+}
+
+step_gamescope() {
+  step "Gamescope (CuNNy 2x upscaler)"
+  if gamescope_installed; then
+    ok "gamescope $(cat "$HOME/.local/lib/migaki/gamescope/VERSION" 2>/dev/null | cut -c1-10) installed"
+    return 0
+  fi
+  [ "$CHECK_ONLY" = "1" ] && { note "gamescope not installed (optional 2x upscale)"; return 0; }
+  [ "$DRY_RUN" = "1" ] && { note "would build gamescope + CuNNy into ~/.local/lib/migaki/gamescope"; return 0; }
+
+  if ! confirm "Build gamescope with CuNNy 2x upscalers (~2 min compile)?"; then
+    note "skipped gamescope (re-run install.sh anytime)"
+    return 0
+  fi
+  if run_logged "Building gamescope + CuNNy filters" \
+    bash "$ROOT/gamescope/build.sh" --prefix "$HOME/.local/lib/migaki/gamescope"; then
+    :
+  else
+    warn "gamescope build failed — games still launch with vkBasalt shaders"
+  fi
+}
+
+install_cachyos_proton() {
+  local dest="$1" tag asset base v3="" tmp sha src
+  tag="$(gh_latest_tag CachyOS/proton-cachyos)"
+  [ -n "$tag" ] || return 1
+  if grep -q avx2 /proc/cpuinfo 2>/dev/null && grep -q bmi2 /proc/cpuinfo 2>/dev/null; then v3="_v3"; fi
+  asset="proton-${tag}-x86_64${v3}.tar.xz"
+  base="https://github.com/CachyOS/proton-cachyos/releases/download/${tag}"
+  if ! curl -sfI --max-time 30 -o /dev/null "$base/$asset" 2>/dev/null; then
+    asset="$(curl -sL --max-time 30 \
+      "https://github.com/CachyOS/proton-cachyos/releases/expanded_assets/${tag}" \
+      | grep -oE "proton-cachyos-[0-9][^\"'/ ]*x86_64${v3}\.tar\.xz" | sort -u | tail -n1)"
+    [ -n "$asset" ] || return 1
+  fi
+  tmp="$(mktemp -d)"
+  curl -L -C - --retry 5 --retry-all-errors --speed-limit 10240 --speed-time 30 \
+    -o "$tmp/$asset" "$base/$asset" || { rm -rf "$tmp"; return 1; }
+  sha="${asset%.tar.*}.sha512sum"
+  if curl -sL --max-time 60 -o "$tmp/$sha" "$base/$sha"; then
+    ( cd "$tmp" && sha512sum -c "$sha" ) || { rm -rf "$tmp"; return 1; }
+  fi
+  tar -xf "$tmp/$asset" -C "$tmp" || { rm -rf "$tmp"; return 1; }
+  src="$(find "$tmp" -maxdepth 2 -name proton -type f | head -n 1)"
+  [ -n "$src" ] || { rm -rf "$tmp"; return 1; }
+  mkdir -p "$(dirname "$dest")"
+  rm -rf "$dest"
+  mv "$(dirname "$src")" "$dest"
+  rm -rf "$tmp"
+  [ -x "$dest/proton" ]
+}
+
+step_proton() {
+  step "Proton (verified build)"
+  local name="Proton-CachyOS Latest"
+  local dest="$HOME/.local/share/Steam/compatibilitytools.d/$name"
+  if [ -x "$dest/proton" ]; then
+    ok "$name"
+  elif [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
+    note "$name not installed (umu falls back to UMU-Proton)"
+  elif confirm "Install $name (~1 GB download)?"; then
+    if run_logged "Downloading & extracting $name" install_cachyos_proton "$dest"; then
+      json_set_key "$HOME/.config/migaki/config.json" proton "$dest" 1
+    else
+      warn "$name install failed — umu will auto-fetch UMU-Proton on first launch"
+    fi
+  else
+    note "skipped (umu auto-fetches UMU-Proton)"
+  fi
+}
+
+step_rpgmaker() {
+  step "RPG Maker runner"
+  if command -v rpgmaker-linux >/dev/null 2>&1; then
+    ok "rpgmaker-linux ($(rpgmaker-linux --version 2>/dev/null | head -n 1))"
+  elif [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
+    note "rpgmaker-linux not installed (optional)"
+  elif confirm "Install rpgmaker-linux (NW.js runtime for RPG Maker MV/MZ)?"; then
+    local arch ver tarball rurl rdir
+    arch="$(uname -m | sed -e 's/armv7l/armhf/g')"
+    ver="${RPGMAKER_VERSION:-1.1.9}"
+    tarball="rpgmakerlinux-${arch}-v${ver}.tar.gz"
+    rurl="https://github.com/bakustarver/rpgmakermlinux-cicpoffs/releases/download/v${ver}/${tarball}"
+    rdir="$(mktemp -d)"
+    if run_logged "Installing rpgmaker-linux v${ver}" bash -c "
+      set -e
+      curl -fL --retry 3 -o '$rdir/$tarball' '$rurl'
+      tar -xf '$rdir/$tarball' -C '$rdir'
+      sub=\$(find '$rdir' -maxdepth 1 -mindepth 1 -type d | head -n 1)
+      cd \"\$sub\" && ./install.sh
+    "; then
+      :
+    else
+      warn "rpgmaker-linux install failed"
+    fi
+    rm -rf "$rdir"
+  else
+    note "skipped"
+  fi
+}
+
+step_shaders_and_config() {
+  step "Shaders & config"
+  if [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ]; then
+    ok "10 Restore variants + 3 Clear presets in $ROOT/shaders"
+    return 0
+  fi
+  local dst="$HOME/.local/share/gamescope/reshade/Shaders" f
+  mkdir -p "$dst" "$HOME/.config/migaki"
+  for f in "$ROOT"/shaders/Anime4K_Restore_*.fx "$ROOT"/shaders/ClearColor.fx "$ROOT"/shaders/presets.json; do
+    [ -f "$f" ] && cp -f "$f" "$dst/"
+  done
+  ok "shaders deployed to $dst"
+
+  if [ ! -f "$HOME/.config/migaki/config.json" ]; then
+    echo '{"_note":"optional overrides: prefix, proton, layer_dir, shader_dir, wow64"}' > "$HOME/.config/migaki/config.json"
+    ok "seeded ~/.config/migaki/config.json"
+  else
+    ok "kept existing ~/.config/migaki/config.json"
+  fi
+  [ -f "$ROOT/translate/textbox.py" ] && [ ! -x "$ROOT/translate/textbox.py" ] && chmod +x "$ROOT/translate/textbox.py" || true
+}
+
+step_translation() {
+  step "VN Translation (Textractor + DeepL)"
+  [ "$CHECK_ONLY" = "1" ] || [ "$DRY_RUN" = "1" ] && { note "translation setup ready"; return 0; }
+  [ ! -f "$ROOT/translate/config.json" ] && [ -f "$ROOT/translate/config.json.sample" ] \
+    && cp "$ROOT/translate/config.json.sample" "$ROOT/translate/config.json"
+  [ ! -f "$ROOT/translate/translate.json" ] && [ -f "$ROOT/translate/translate.json.sample" ] \
+    && cp "$ROOT/translate/translate.json.sample" "$ROOT/translate/translate.json"
+
+  local cfg_browser
+  cfg_browser="$(json_get_key "$ROOT/translate/config.json" brave_bin "")"
+  if chromium_is "$cfg_browser"; then
+    ok "CDP browser: $cfg_browser"
+  elif pick_chromium; then
+    translate_set_key brave_bin "$TRANSLATE_BROWSER_PICK"
+    ok "CDP browser: $TRANSLATE_BROWSER_PICK"
+  else
+    warn "no Chromium browser detected for DeepL automation"
+  fi
+
+  TRANSLATE_BRIDGE="${TRANSLATE_BRIDGE:-fixed}"
+  if confirm "Provision Textractor + websocket bridge?"; then
+    if run_logged "Provisioning Textractor ($TRANSLATE_BRIDGE bridge)" bash -c "
+      set -e
+      bash '$ROOT/install.sh' --fetch-vendor --bridge '$TRANSLATE_BRIDGE'
+      bash '$ROOT/install.sh' --provision-textractor --bridge '$TRANSLATE_BRIDGE'
+    "; then
+      :
+    else
+      warn "Textractor provisioning failed (re-run install.sh to retry)"
+    fi
+  else
+    note "skipped"
+  fi
+}
+
+step_top() {
+  step "Textbox always-on-top"
+  local wayland=0 desk
+  case "${XDG_SESSION_TYPE:-}" in wayland) wayland=1 ;; esac
+  [ -n "${WAYLAND_DISPLAY:-}" ] && wayland=1
+  desk="$(printf '%s' "${XDG_CURRENT_DESKTOP:-${XDG_SESSION_DESKTOP:-}}" | tr '[:lower:]' '[:upper:]')"
+  if [ "$wayland" = "0" ]; then
+    ok "X11 keep-above (native)"
+    return 0
+  fi
+  case "$desk" in
+    *HYPRLAND*)
+      command -v hyprctl >/dev/null 2>&1 && ok "Hyprland (hyprctl pin)" || warn "hyprctl not found" ;;
+    *KDE*)
+      { command -v qdbus6 >/dev/null 2>&1 || command -v qdbus >/dev/null 2>&1; } \
+        && ok "KDE KWin (qdbus)" || warn "qdbus not found" ;;
+    *GNOME*)
+      local src="$ROOT/translate/gnome-extension/vn-textbox-top@migaki"
+      local dst="$HOME/.local/share/gnome-shell/extensions/vn-textbox-top@migaki"
+      if [ "$CHECK_ONLY" = "0" ] && [ "$DRY_RUN" = "0" ] && [ -d "$src" ] && command -v gnome-extensions >/dev/null 2>&1; then
+        rm -rf "$HOME/.local/share/gnome-shell/extensions/vn-textbox-top@anime4k"
+        mkdir -p "$dst"
+        cp -f "$src/metadata.json" "$src/extension.js" "$dst/"
+        gnome-extensions enable vn-textbox-top@migaki 2>/dev/null || true
+        ok "GNOME Shell extension installed"
+      else
+        note "GNOME Wayland extension available in translate/gnome-extension/"
+      fi ;;
+    *)
+      note "compositor keep-above unavailable (Float still works)" ;;
+  esac
+}
+
+step_symlinks() {
+  step "Commands & PATH"
+  [ "$SYMLINK" = "1" ] || { note "skipped (--no-symlink)"; return 0; }
+  if [ "$CHECK_ONLY" = "1" ]; then
+    [ -x "$HOME/.local/bin/migaki-gui" ] && ok "migaki-gui installed in ~/.local/bin" || note "migaki-gui not linked in ~/.local/bin"
+    return 0
+  fi
+  [ "$DRY_RUN" = "1" ] && { note "would link migaki + migaki-gui into ~/.local/bin"; return 0; }
+
+  mkdir -p "$HOME/.local/bin"
+  rm -f "$HOME/.local/bin/anime4k" "$HOME/.local/bin/anime4k-gui" "$HOME/.local/bin/vn-textbox-qml"
   ln -sf "$ROOT/scripts/migaki" "$HOME/.local/bin/migaki"
+
   GUI_BIN="$(gui_binary_path || true)"
   if [ -n "$GUI_BIN" ]; then
-    # A wrapper (not a symlink) so the binary keeps the checkout as its root.
     rm -f "$HOME/.local/bin/migaki-gui"
     cat > "$HOME/.local/bin/migaki-gui" <<EOF2
 #!/bin/sh
-# Generated by migaki's install.sh — pins the checkout root for the gpui GUI.
+# Generated by migaki's install.sh — pins the checkout root for the Qt Quick GUI.
 MIGAKI_ROOT="$ROOT" exec "$GUI_BIN" "\$@"
 EOF2
     chmod +x "$HOME/.local/bin/migaki-gui"
     ok "migaki, migaki-gui -> ~/.local/bin/"
   else
-    ok "migaki -> ~/.local/bin/ (gui not built yet)"
+    ok "migaki -> ~/.local/bin/ (GUI not built)"
   fi
+
   if [ -d "$ROOT/translate" ]; then
     ln -sf "$ROOT/translate/vn-launch.sh" "$HOME/.local/bin/vn-launch"
     ln -sf "$ROOT/translate/textbox.py" "$HOME/.local/bin/vn-textbox"
     ln -sf "$ROOT/translate/vn_translate.py" "$HOME/.local/bin/vn-translate"
-    rm -f "$HOME/.local/bin/vn-textbox-qml"
     ok "vn-launch, vn-textbox, vn-translate -> ~/.local/bin/"
   fi
+
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *)
-      note "~/.local/bin is not on your PATH."
       local rc
       for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
         if [ -f "$rc" ] && ! grep -q '\.local/bin' "$rc"; then
           printf '\n# added by migaki-linux install.sh\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
-          note "added ~/.local/bin to $rc (restart your shell to take effect)"
+          note "added ~/.local/bin to $rc"
         fi
       done ;;
   esac
 }
 
 step_desktop_entries() {
-  [ "$DESKTOP" = "1" ] || return 0
-  step "Desktop entry"
+  step "Desktop launcher & icons"
+  [ "$DESKTOP" = "1" ] || { note "skipped (--no-desktop)"; return 0; }
+  if [ "$CHECK_ONLY" = "1" ]; then
+    [ -f "$HOME/.local/share/applications/migaki-gui.desktop" ] && ok "migaki-gui.desktop installed" || note "migaki-gui.desktop not installed"
+    return 0
+  fi
+  [ "$DRY_RUN" = "1" ] && { note "would install migaki-gui.desktop + hicolor icons"; return 0; }
+
   mkdir -p "$HOME/.local/share/applications"
-  # Drop the pre-rename entry + icon so nothing stale lingers.
   rm -f "$HOME/.local/share/applications/anime4k.desktop" \
         "$HOME/.local/share/applications/anime4k-gui.desktop" \
         "$HOME/.local/share/pixmaps/anime4k.png" \
         "$HOME/.local/share/icons/hicolor/scalable/apps/anime4k.svg"
-  for s in 16 24 32 48 64 128 256; do
-    rm -f "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/anime4k.png"
-  done
-  local gui_exec
-  gui_exec="$(gui_binary_path || true)"
-  if [ -z "$gui_exec" ] && [ -x "$HOME/.local/bin/migaki-gui" ]; then
-    gui_exec="$HOME/.local/bin/migaki-gui"
-  fi
+
+  local gui_exec=""
+  [ -x "$HOME/.local/bin/migaki-gui" ] && gui_exec="$HOME/.local/bin/migaki-gui" || gui_exec="$(gui_binary_path || true)"
   if [ -n "$gui_exec" ]; then
     cat > "$HOME/.local/share/applications/migaki-gui.desktop" <<EOF2
 [Desktop Entry]
-Name=Migaki (GUI)
-Comment=Launch games with real-time image restoration
+Name=Migaki
+Name[pt_BR]=Migaki
+Comment=Launch games with real-time Anime4K restoration, 2x upscaling, and runner tools
+Comment[pt_BR]=Inicie jogos com restauração Anime4K, upscale 2x e ferramentas por engine
 Exec=$gui_exec
 Icon=migaki
 Terminal=false
 Type=Application
 Categories=Game;
 StartupNotify=true
-StartupWMClass=migaki
+StartupWMClass=migaki-gui
 EOF2
   fi
 
-  # App icon: deploy the generated hicolor set (plus a pixmaps fallback) so
-  # the entry above resolves Icon=migaki. Skipped on checkouts that predate
-  # assets/icons/.
+  local s src
   if [ -d "$ROOT/assets/icons/png" ]; then
     for s in 16 24 32 48 64 128 256; do
       src="$ROOT/assets/icons/png/migaki-$s.png"
-      [ -f "$src" ] || continue
-      install -Dm644 "$src" \
-        "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/migaki.png"
+      [ -f "$src" ] && install -Dm644 "$src" "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/migaki.png"
     done
-    [ -f "$ROOT/assets/icons/migaki.svg" ] && \
-      install -Dm644 "$ROOT/assets/icons/migaki.svg" \
-        "$HOME/.local/share/icons/hicolor/scalable/apps/migaki.svg"
-    [ -f "$ROOT/assets/icons/png/migaki-256.png" ] && \
-      install -Dm644 "$ROOT/assets/icons/png/migaki-256.png" \
-        "$HOME/.local/share/pixmaps/migaki.png"
+    [ -f "$ROOT/assets/icons/png/migaki-256.png" ] && install -Dm644 "$ROOT/assets/icons/png/migaki-256.png" "$HOME/.local/share/pixmaps/migaki.png"
+  fi
+  if [ -f "$ROOT/gui/src/migaki.svg" ]; then
+    install -Dm644 "$ROOT/gui/src/migaki.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/migaki.svg"
+  elif [ -f "$ROOT/assets/icons/migaki.svg" ]; then
+    install -Dm644 "$ROOT/assets/icons/migaki.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/migaki.svg"
   fi
 
-  command -v update-desktop-database >/dev/null 2>&1 && \
-    update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-  command -v gtk-update-icon-cache >/dev/null 2>&1 && \
-    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-
-  ok "desktop entry + app icon installed"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+  ok "desktop entry + icons installed"
 }
 
 # ===========================================================================
 # Main
 # ===========================================================================
 main() {
-  printf '\n%s%sMigaki%s %s— installer%s\n' \
-    "$C_BOLD" "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-  [ "$CHECK_ONLY" = "1" ] && note "check-only mode (no changes)"
-  [ "$DRY_RUN" = "1" ] && note "dry-run mode (no changes)"
-  [ -z "$PM_NAME" ] && warn "unknown distro family — package steps will be manual"
+  local mode_str="Installer · ${PM_NAME:-manual packages}"
+  [ "$CHECK_ONLY" = "1" ] && mode_str="Audit mode (--check-only, no changes)"
+  [ "$DRY_RUN" = "1" ] && mode_str="Dry-run mode (no changes)"
+  banner "$mode_str"
 
   step_migrate
   step_deps
   step_gui_deps
-  step_umu
-  step_vkbasalt
-  step_gamescope_deps
+  step_runtime_deps
   confirm_and_install_packages
-  step_gui_binary
+  step_gui_build
   step_vkbasalt_build
   step_gamescope
   step_proton
   step_rpgmaker
-  step_textbox_exec
-
-  if [ "$CHECK_ONLY" = "1" ]; then
-    printf '\n'
-    if [ "$missing" = "0" ]; then ok "all required tools present."; else err "missing tools (see above)."; exit 1; fi
-    exit 0
-  fi
-  if [ "$DRY_RUN" = "1" ]; then
-    printf '\ndry run complete (nothing was installed).\n'
-    exit 0
-  fi
-
-  step_shaders
-  step_config
+  step_shaders_and_config
   step_translation
   step_top
   step_symlinks
   step_desktop_entries
 
-  printf '\n%s%s✓ Install complete%s\n' "$C_BOLD" "$C_GREEN" "$C_RESET"
-  printf '  Start the launcher:  %smigaki%s      (TUI)\n' "$C_CYAN" "$C_RESET"
-  printf '  Graphical launcher:  %smigaki-gui%s\n' "$C_CYAN" "$C_RESET"
-  printf '  Verify the chain:    %smigaki doctor%s\n' "$C_CYAN" "$C_RESET"
+  if [ "${#NOTES[@]}" -gt 0 ]; then
+    box_start "Manual notes"
+    local n
+    for n in "${NOTES[@]}"; do box_line "· $n"; done
+    box_end
+  fi
+
+  if [ "$CHECK_ONLY" = "1" ]; then
+    printf '\n'
+    if [ "$missing" = "0" ]; then ok "all required tools present."; exit 0; fi
+    err "missing required tools (see above)."; exit 1
+  fi
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '\n'
+    ok "dry run complete (no changes made)."
+    exit 0
+  fi
+
+  box_start "Install complete"
+  box_line "${C_ACCENT}migaki-gui${C_RESET}      Native Qt Quick launcher (also in Super+Space)"
+  box_line "${C_ACCENT}migaki${C_RESET}          Terminal UI"
+  box_line "${C_ACCENT}migaki doctor${C_RESET}   Verify shaders, Vulkan layer, runners & GUI"
+  box_line "${C_DIM}Log: $LOG_FILE${C_RESET}"
+  box_end
+  printf '\n'
 }
 
 if [ "$MODE" != "install" ]; then
-  if ! run_hidden_mode; then exit 1; fi
-  exit 0
+  run_hidden_mode
+  exit $?
 fi
 main

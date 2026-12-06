@@ -1,19 +1,15 @@
+"""Game library entry validation and normalization."""
+from __future__ import annotations
+
 import os
 import re
 
+from . import detect
+
 
 def slugify(name):
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    slug = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
     return slug or "game"
-
-
-def _is_pe(path):
-    """True when the file starts with the PE/Windows magic ("MZ")."""
-    try:
-        with open(path, "rb") as f:
-            return f.read(2) == b"MZ"
-    except OSError:
-        return False
 
 
 def validate_entry(data):
@@ -24,33 +20,38 @@ def validate_entry(data):
     if render and not re.fullmatch(r"[0-9]+x[0-9]+", str(render)):
         return "The render resolution must be WIDTHxHEIGHT, e.g. 960x720."
     if data.get("runner") == "rpgmaker" and not os.path.isdir(data["path"]):
-        return ("The rpgmaker runner needs the game folder, not a file.\n"
-                "Use Detect (or pick the folder containing www/).")
-    if (data.get("runner") == "native" and os.path.isfile(data["path"])
-            and _is_pe(data["path"])):
-        return ("That's a Windows .exe — the native runner only runs Linux "
-                "binaries.\nPick the game's .sh launcher, or use the proton "
-                "runner.")
+        return (
+            "The rpgmaker runner needs the game folder, not a file.\n"
+            "Use Detect (or pick the folder containing www/ or js/)."
+        )
+    if (
+        data.get("runner") == "native"
+        and os.path.isfile(data["path"])
+        and detect.is_windows_pe(data["path"])
+    ):
+        return (
+            "That's a Windows .exe — the native runner only runs Linux binaries.\n"
+            "Pick the game's .sh launcher, or use the proton runner."
+        )
     return None
 
 
 def normalize_edit(data, prev):
-    data["runner"] = prev.get("runner", data.get("runner", "proton"))
-    if "wow64" in prev:
+    data["runner"] = data.get("runner") or prev.get("runner", "proton")
+    if "wow64" not in data and "wow64" in prev:
         data["wow64"] = prev["wow64"]
-    # The wizard's Performance page carries the upscale toggle; only a caller
-    # that omits the key (an older client) keeps the flag the TUI/CLI set.
     if "upscale" not in data and "upscale" in prev:
         data["upscale"] = prev["upscale"]
-    # Same rule for the shader switch: absent means "not edited here".
     if "shaders" not in data and "shaders" in prev:
         data["shaders"] = prev["shaders"]
+    if "renpy_renderer" not in data and "renpy_renderer" in prev:
+        data["renpy_renderer"] = prev["renpy_renderer"]
+    if "gl_mode" not in data and "gl_mode" in prev:
+        data["gl_mode"] = prev["gl_mode"]
     tr_prev = prev.get("translate", {})
     tr = data.setdefault("translate", {})
-    tr["hook_mode"] = tr_prev.get("hook_mode", "unknown")
-    tr["thread"] = tr_prev.get("thread", "")
-    # hook_code/all_hooks are no longer edited in the wizard; keep whatever the
-    # session or the TUI recorded so an edit never wipes them.
+    tr["hook_mode"] = tr.get("hook_mode") or tr_prev.get("hook_mode", "unknown")
+    tr["thread"] = tr.get("thread") if "thread" in tr else tr_prev.get("thread", "")
     tr["hook_code"] = tr.get("hook_code") or tr_prev.get("hook_code", "")
     if not tr.get("all_hooks") and tr_prev.get("all_hooks"):
         tr["all_hooks"] = tr_prev["all_hooks"]

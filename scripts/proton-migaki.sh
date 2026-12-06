@@ -26,6 +26,7 @@
 #                        Proton 10+ starts Wine with LC_ALL=C, which would
 #                        otherwise override LANG silently.
 #   --hud                show MangoHud overlay (fps readout; frame cap stays DXVK)
+#   --renpy-renderer R   override RENPY_RENDERER (e.g. angle2, gl2; default: auto)
 #   --dry-run            print the resolved launch command and exit
 #   --help               this text
 # Toggle filter off: DISABLE_VKBASALT=1 proton-migaki.sh ...
@@ -52,6 +53,7 @@ GAMEID=""
 DXVK_DEV=""
 VKD3D_DEV=""
 LANG_SET=""
+RENPY_RENDERER_FLAG=""
 DRYRUN=0
 EXE=""
 
@@ -69,6 +71,7 @@ while [ $# -gt 0 ]; do
     --dxvk-device) DXVK_DEV="$2"; shift 2 ;;
     --vkd3d-device) VKD3D_DEV="$2"; shift 2 ;;
     --lang) LANG_SET="$2"; shift 2 ;;
+    --renpy-renderer) RENPY_RENDERER_FLAG="$2"; shift 2 ;;
     --dry-run) DRYRUN=1; shift ;;
     --help|-h) usage; exit 0 ;;
     --) shift; break ;;
@@ -159,10 +162,19 @@ export WINEPREFIX="$PREFIX"
 export GAMEID
 ak_wow64_env "$PREFIX" "$WOW64"
 # Ren'Py: force ANGLE (DirectX) so it lands on DXVK (docs/limits.md);
-# pre-set RENPY_RENDERER to override.
-if [ -z "${RENPY_RENDERER:-}" ] && [ -d "$(dirname "$EXE")/renpy" ]; then
-  export RENPY_RENDERER="angle2"
-  ak_log "Ren'Py game detected: forcing ANGLE renderer (RENPY_RENDERER=angle2)"
+# explicit --renpy-renderer or pre-set RENPY_RENDERER wins. Also handles exes
+# nested under lib/<platform>/ (e.g. lib/py3-windows-x86_64/pythonw.exe).
+if [ -n "$RENPY_RENDERER_FLAG" ] && [ "$RENPY_RENDERER_FLAG" != "auto" ]; then
+  export RENPY_RENDERER="$RENPY_RENDERER_FLAG"
+  ak_log "Ren'Py renderer override: RENPY_RENDERER=$RENPY_RENDERER"
+elif [ -z "${RENPY_RENDERER:-}" ]; then
+  _exe_dir="$(dirname "$EXE")"
+  _exe_grand="$(dirname "$(dirname "$_exe_dir")")"
+  if [ -d "$_exe_dir/renpy" ] || { [ "$(basename "$(dirname "$_exe_dir")")" = "lib" ] && [ -d "$_exe_grand/renpy" ]; }; then
+    export RENPY_RENDERER="angle2"
+    ak_log "Ren'Py game detected: forcing ANGLE renderer (RENPY_RENDERER=angle2)"
+  fi
+  unset _exe_dir _exe_grand
 fi
 [ -n "$VKD3D_DEV" ] && export VKD3D_VULKAN_DEVICE="$VKD3D_DEV"
 # Device: flag > inherited env > discrete GPU > loader default (docs/limits.md).
@@ -213,5 +225,5 @@ _ak_base="${_ak_base%.EXE}"
 ak_kill_strays "$_ak_base"
 unset _ak_base
 
-set -x
+[ "${MIGAKI_DEBUG:-0}" = "1" ] && set -x
 exec "$UMU" "$EXE" "${GAME_ARGS[@]}"

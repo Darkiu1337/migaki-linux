@@ -1,3 +1,6 @@
+"""System probes: shaders, GPUs, Vulkan PCI IDs, Proton builds, locales, and engine detection."""
+from __future__ import annotations
+
 import glob
 import json
 import os
@@ -5,16 +8,22 @@ import re
 import subprocess
 import time
 
+from . import detect as detect_mod
 from . import paths
 
 # GPU list cache lifetime. Hardware changes are caught by gpu_fingerprint();
 # the TTL only covers driver/name changes without a hardware change.
 GPU_CACHE_TTL = 24 * 3600
 
+_PCI_VENDOR_NAMES = {
+    "0x10de": "nvidia",
+    "0x1002": "amd",
+    "0x8086": "intel",
+}
+
 
 def list_presets():
-    """Clear-preset names from shaders/presets.json, preferred order first.
-    Auto-discovers future entries; never raises."""
+    """Clear-preset names from shaders/presets.json, preferred order first."""
     try:
         with open(paths.PRESETS_JSON, encoding="utf-8") as f:
             data = json.load(f)
@@ -27,7 +36,7 @@ def list_presets():
 
 
 def preset_note(name):
-    """The manifest `note` for a preset, or ""."""
+    """The manifest `note` for a preset, or ''."""
     try:
         with open(paths.PRESETS_JSON, encoding="utf-8") as f:
             data = json.load(f)
@@ -40,13 +49,12 @@ def preset_note(name):
 
 
 def variant_note(name):
-    """Dropdown note: manifest note for presets, static note for Restore."""
+    """Human note: manifest note for presets, static note for Restore."""
     return preset_note(name) or paths.VARIANT_NOTES.get(name, "")
 
 
 def list_variants():
-    """Filter names for the GUI/TUI: Restore shaders (auto-discovered) first,
-    then the Clear presets from the manifest."""
+    """Filter names for the GUI/TUI: Restore shaders first, then Clear presets."""
     found = []
     try:
         for fn in sorted(os.listdir(paths.SHADERS_DIR)):
@@ -55,40 +63,124 @@ def list_variants():
                 found.append(m.group(1))
     except OSError:
         pass
-    order = ["L", "M", "S", "Soft_S", "Soft_M", "Soft_L",
-             "VL", "UL", "Soft_VL", "Soft_UL"]
+    order = ["S", "M", "L", "VL", "UL", "Soft_S", "Soft_M", "Soft_L", "Soft_VL", "Soft_UL"]
     restore = [v for v in order if v in found] + [v for v in found if v not in order]
     return restore + [p for p in list_presets() if p not in restore]
 
 
-def list_gpus():
-    """Display names from the Vulkan loader; first entry is auto (= discrete
-    GPU when detectable)."""
-    names = ["auto (discrete GPU preferred)"]
+def variant_catalog():
+    """Structured variant list matching installed `.fx` files and `presets.json`."""
+    available = set(list_variants())
+    known = {entry["id"]: dict(entry) for entry in paths.VARIANT_CATALOG}
+    out = []
+    for vid in list_variants():
+        if vid not in available:
+            continue
+        item = known.get(vid, {
+            "id": vid,
+            "family": "clear" if vid in list_presets() else ("soft" if vid.startswith("Soft_") else "cnn"),
+            "badge": "3D" if vid in list_presets() else ("SOFT" if vid.startswith("Soft_") else "CNN"),
+            "tier": vid,
+            "res": "",
+            "cost": 2,
+            "note": variant_note(vid),
+        })
+        item["note"] = variant_note(vid) or item.get("note", "")
+        out.append(item)
+    return out
+
+
+def list_gpu_details():
+    """Parse Vulkan physical devices from `vulkaninfo --summary`.
+
+    Returns list of `{name, vendor_id, device_id, pci_id, type}`.
+    """
     try:
-        out = subprocess.run(["vulkaninfo", "--summary"], capture_output=True,
-                             text=True, timeout=15).stdout
-        seen = set()
-        for line in out.splitlines():
-            m = re.search(r"deviceName\s*=\s*(.+)", line)
-            if m:
-                name = m.group(1).strip()
-                if name and name not in seen:
-                    seen.add(name)
-                    names.append(name)
+        out = subprocess.run(
+            ["vulkaninfo", "--summary"],
+            capture_output=True, text=True, timeout=15,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
-        pass
+        return []
+
+    gpus = []
+    cur: dict[str, str] = {}
+    for line in out.splitlines():
+        s = line.strip()
+        if re.match(r"^(GPU\d+:|GPU id)", s):
+            if cur.get("name"):
+                gpus.append(cur)
+            cur = {}
+        elif s.startswith("vendorID"):
+            m = re.search(r"0x([0-9a-fA-F]+)", s)
+            if m:
+                cur["vendor_id"] = m.group(1).lower().zfill(4)
+        elif s.startswith("deviceID"):
+            m = re.search(r"0x([0-9a-fA-F]+)", s)
+            if m:
+                cur["device_id"] = m.group(1).lower().zfill(4)
+        elif s.startswith("deviceType"):
+            cur["type"] = s.split("=", 1)[1].strip().split("PHYSICAL_DEVICE_TYPE_")[-1]
+        elif s.startswith("deviceName"):
+            if "name" in cur:
+                gpus.append(cur)
+                cur = {}
+            cur["name"] = s.split("=", 1)[1].strip()
+    if cur.get("name"):
+        gpus.append(cur)
+
+    deduped = []
+    seen = set()
+    for g in gpus:
+        name = g.get("name", "")
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        vid = g.get("vendor_id", "")
+        did = g.get("device_id", "")
+        g["pci_id"] = f"{vid}:{did}" if (vid and did) else ""
+        deduped.append(g)
+    return deduped
+
+
+def list_gpus():
+    """Display names from the Vulkan loader; first entry is auto."""
+    names = ["auto (discrete GPU preferred)"]
+    for g in list_gpu_details():
+        names.append(g["name"])
     return names
 
 
-def display_gpu_vendor():
-    """Vendor of the GPU owning the X11/XWayland session ('nvidia'|'amd'|
-    'intel'), or ''. That is the only GPU that can present a Vulkan swapchain
-    for a windowed app here: Chromium/ANGLE-Vulkan needs X11 ozone, so a forced
-    non-display GPU cannot filter (see scripts/rpgmaker-migaki.sh)."""
+def gpu_pci_id(gpu_name: str) -> str:
+    """Resolve a Vulkan device display name to `vendor:device` hex for gamescope.
+
+    Uses cached `details` from `~/.cache/migaki/gpus.json` when available so
+    command previewing never wakes a sleeping discrete GPU via `vulkaninfo`.
+    """
+    if not gpu_name or gpu_name.startswith("auto"):
+        return ""
     try:
-        out = subprocess.run(["glxinfo", "-B"], capture_output=True, text=True,
-                             timeout=10).stdout
+        with open(paths.GPU_CACHE, encoding="utf-8") as f:
+            cached = json.load(f)
+        for g in cached.get("details") or []:
+            name = g.get("name", "")
+            if (name == gpu_name or gpu_name in name) and g.get("pci_id"):
+                return g["pci_id"]
+    except (OSError, ValueError, TypeError):
+        pass
+    for g in list_gpu_details():
+        if g["name"] == gpu_name or gpu_name in g["name"]:
+            if g.get("pci_id"):
+                return g["pci_id"]
+    return ""
+
+
+def display_gpu_vendor():
+    """Vendor of the GPU owning the X11/XWayland GLX session ('nvidia'|'amd'|'intel'|'')."""
+    try:
+        out = subprocess.run(
+            ["glxinfo", "-B"], capture_output=True, text=True, timeout=10,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
     for line in out.splitlines():
@@ -104,23 +196,54 @@ def display_gpu_vendor():
     return ""
 
 
+def connector_gpu_vendors():
+    """Sorted unique vendors of GPUs driving a connected and enabled DRM output."""
+    vendors = set()
+    for d in sorted(glob.glob("/sys/class/drm/card*-*")):
+        st_path = os.path.join(d, "status")
+        if not os.path.isfile(st_path):
+            continue
+        try:
+            with open(st_path, encoding="utf-8") as f:
+                if f.read().strip() != "connected":
+                    continue
+            en_path = os.path.join(d, "enabled")
+            if os.path.isfile(en_path):
+                with open(en_path, encoding="utf-8") as f:
+                    if f.read().strip() != "enabled":
+                        continue
+            card = os.path.basename(d).split("-", 1)[0]
+            with open(f"/sys/class/drm/{card}/device/vendor", encoding="utf-8") as f:
+                v = _PCI_VENDOR_NAMES.get(f.read().strip().lower(), "")
+            if v:
+                vendors.add(v)
+        except OSError:
+            continue
+    return sorted(vendors)
+
+
 def output_gpu_vendor():
-    """Vendor of the GPU that owns an active DRM output ('nvidia'|'amd'|
-    'intel'), or '' — distinct from the GLX/XWayland renderer on a hybrid
-    laptop whose monitor hangs off the dGPU."""
-    return _bash_call("ak_output_gpu_vendor")
+    """Preferred vendor for an 'auto' GPU pick (pure Python, no bash round-trip)."""
+    vs = connector_gpu_vendors()
+    glx = display_gpu_vendor()
+    if not vs:
+        return glx
+    if glx and glx in vs:
+        return glx
+    return vs[0]
 
 
 def present_gpu_vendors():
-    """Vendors that can legitimately present a window: the GPUs driving an
-    active output plus the GLX/XWayland renderer."""
-    return [v for v in _bash_call("ak_present_gpu_vendors").splitlines() if v]
+    """All GPU vendors that can legitimately present a window."""
+    vs = set(connector_gpu_vendors())
+    glx = display_gpu_vendor()
+    if glx:
+        vs.add(glx)
+    return sorted(vs)
 
 
 def gpu_fingerprint():
-    """Cheap hardware fingerprint (vendor:device per DRM card) used to
-    invalidate the cached GPU list on a GPU add/remove/swap. Reads sysfs
-    (~0.4ms, no driver init); falls back to `lspci -nn`."""
+    """Cheap hardware fingerprint (vendor:device per DRM card) for cache invalidation."""
     ids = []
     for d in sorted(glob.glob("/sys/class/drm/card*/device")):
         try:
@@ -135,13 +258,13 @@ def gpu_fingerprint():
     if ids:
         return "|".join(ids)
     try:
-        out = subprocess.run(["lspci", "-nn"], capture_output=True, text=True,
-                             timeout=10).stdout
+        out = subprocess.run(
+            ["lspci", "-nn"], capture_output=True, text=True, timeout=10,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
     for line in out.splitlines():
-        if not re.search(r"VGA compatible controller|3D controller|"
-                         r"Display controller", line):
+        if not re.search(r"VGA compatible controller|3D controller|Display controller", line):
             continue
         m = re.search(r"\[([0-9a-fA-F]{4}):([0-9a-fA-F]{4})\]", line)
         if m:
@@ -150,9 +273,7 @@ def gpu_fingerprint():
 
 
 def gpu_cache(ttl=GPU_CACHE_TTL, fingerprint=None):
-    """(gpus, stale) from ~/.cache/migaki/gpus.json. gpus is None when the
-    cache is missing/malformed; stale also when the fingerprint differs or
-    the entry is older than ttl. Never calls vulkaninfo."""
+    """(gpus, stale) from ~/.cache/migaki/gpus.json without invoking vulkaninfo."""
     try:
         with open(paths.GPU_CACHE, encoding="utf-8") as f:
             data = json.load(f)
@@ -169,25 +290,23 @@ def gpu_cache(ttl=GPU_CACHE_TTL, fingerprint=None):
     return gpus, stale
 
 
-def save_gpu_cache(gpus, fingerprint=""):
-    """Persist a real GPU list (>1 entry) for the next launch. Never raises."""
+def save_gpu_cache(gpus, fingerprint="", details=None):
+    """Persist a real GPU list (>1 entry) and optional PCI details for the next launch."""
     if not isinstance(gpus, list) or len(gpus) < 2:
         return
     try:
         os.makedirs(os.path.dirname(paths.GPU_CACHE), exist_ok=True)
         tmp = paths.GPU_CACHE + ".tmp"
+        payload = {"ts": time.time(), "fingerprint": fingerprint, "gpus": gpus}
+        if details:
+            payload["details"] = details
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"ts": time.time(), "fingerprint": fingerprint,
-                       "gpus": gpus}, f, indent=2)
+            json.dump(payload, f, indent=2)
         os.replace(tmp, paths.GPU_CACHE)
     except OSError:
         pass
 
 
-# Proton discovery for the launcher's Proton dropdown. Only Proton-type
-# builds (an executable `proton`/`proton.sh`) are listed; Wine runners are not
-# selectable through the umu/PROTONPATH runner. `value` is an absolute path
-# (umu accepts a path), "" means the umu-managed UMU-Proton.
 PROTON_DIRS = (
     "~/.local/share/Steam/compatibilitytools.d",
     "~/.steam/steam/compatibilitytools.d",
@@ -199,29 +318,26 @@ PROTON_DIRS = (
 
 
 def proton_wow64_capable(path):
-    """True when a Proton dir can run 32-bit PE through new WoW64.
-    A dir without a readable `proton` script is assumed capable (latest)."""
+    """True when a Proton dir can run 32-bit PE through new WoW64."""
     if not os.path.isdir(path):
         return False
     if os.path.isfile(os.path.join(path, "files", "bin-wow64", "wine")):
         return True
     try:
-        with open(os.path.join(path, "proton"), encoding="utf-8",
-                  errors="replace") as f:
+        with open(os.path.join(path, "proton"), encoding="utf-8", errors="replace") as f:
             if "PROTON_USE_WOW64" in f.read():
                 return True
     except OSError:
         pass
-    # A 64-bit-only build (no wine64 loader) always runs new WoW64.
-    return (os.path.isfile(os.path.join(path, "files", "bin", "wine"))
-            and not os.path.exists(os.path.join(path, "files", "bin", "wine64")))
+    return (
+        os.path.isfile(os.path.join(path, "files", "bin", "wine"))
+        and not os.path.exists(os.path.join(path, "files", "bin", "wine64"))
+    )
 
 
 def list_protons():
-    """Pinned umu-managed entry first, then one per detected Proton build.
-    Each entry: {label, value, wow64}."""
-    out = [{"label": "umu-managed (UMU-Proton — always works)",
-            "value": "", "wow64": True}]
+    """Pinned umu-managed entry first, then one per detected Proton build."""
+    out = [{"label": "umu-managed (UMU-Proton)", "value": "", "wow64": True}]
     seen = set()
     found = []
     for root in PROTON_DIRS:
@@ -239,63 +355,43 @@ def list_protons():
             if not (os.path.isfile(proton) and os.access(proton, os.X_OK)):
                 continue
             seen.add(real)
-            found.append({"label": name, "value": d,
-                          "wow64": proton_wow64_capable(d)})
+            found.append({"label": name, "value": d, "wow64": proton_wow64_capable(d)})
     found.sort(key=lambda e: e["label"].lower())
     out.extend(found)
     return out
 
 
-def _bash_call(func, *args):
-    """Run a scripts/migaki-lib.sh helper, returning its stdout (stripped) or
-    "" when it cannot run. Never raises."""
-    lib = os.path.join(paths.SCRIPTS_DIR, "migaki-lib.sh")
+def locale_available(loc: str) -> bool:
+    """True when `loc` is generated on the host (`locale -a`)."""
+    if not loc:
+        return True
+    want = loc.lower().replace(".utf-8", ".utf8")
     try:
-        out = subprocess.run(
-            ["bash", "-c", f'source "{lib}" && {func} "$@"', func, *args],
-            capture_output=True, text=True, timeout=30).stdout.strip()
+        out = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return ""
-    return out
+        return False
+    return want in {line.strip().lower() for line in out.splitlines()}
 
 
 def detect(path):
-    """Engine detection; wraps the proven bash implementation in
-    scripts/migaki-lib.sh. Returns (engine, runner, confidence, root, detail)
-    or None when detection fails to run/returns garbage."""
-    parts = _bash_call("ak_detect_engine", path).split("|", 4)
-    if len(parts) != 5:
+    """Pure-Python engine detection returning `(engine, runner, confidence, root, detail)`."""
+    if not path:
         return None
-    return tuple(parts)
+    return detect_mod.detect_engine(path)
 
 
 def launch_target(path):
-    """The exact path a runner should be pointed at: the Linux .sh for a
-    native Ren'Py distro, the game folder for rpgmaker, the main .exe for a
-    Windows build. Falls back to `path` when nothing is recognizable."""
-    return _bash_call("ak_launch_target", path) or path
+    """Resolve the concrete launch target for a game path."""
+    return detect_mod.launch_target(path)
 
 
 def reconcile(path, runner):
-    """Reconcile a chosen (path, runner), returning
-    {'runner', 'target', 'severity', 'message'}. Points the runner at a
-    launchable target and routes a native-runner-on-a-Windows-exe mistake to
-    proton (or warns when the .exe isn't a Ren'Py title)."""
-    parts = _bash_call("ak_reconcile", path, runner).split("|", 3)
-    if len(parts) != 4:
-        return {"runner": runner, "target": path, "severity": "ok",
-                "message": ""}
-    return {"runner": parts[0], "target": parts[1],
-            "severity": parts[2], "message": parts[3]}
+    """Reconcile a chosen `(path, runner)` pair."""
+    return detect_mod.reconcile(path, runner)
 
 
 def translate_engine(path):
-    """Hook transport for a game's translation session:
-      "tyrano"      — Electron/Chromium bundle, CDP DOM hook (Proton path)
-      "rpgmaker"    — RPGMaker MV/MZ (NW.js normal build: no CDP), injected
-                      page hook via the rpgmaker runner
-      "textractor"  — everything else (GDI/engine hooks)
-    """
+    """Hook transport for a game's translation session: tyrano | rpgmaker | textractor."""
     det = detect(path) if path else None
     if det:
         if det[0] in ("electron", "tyrano"):

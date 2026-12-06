@@ -1,0 +1,240 @@
+#pragma once
+
+#include <QEventLoopLocker>
+#include <QJsonObject>
+#include <QObject>
+#include <QProcess>
+#include <QStringList>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+#include <functional>
+#include <memory>
+
+class FilePicker;
+
+// Owns Migaki's library store, runner orchestration, per-runner AniShade tools,
+// live process logs, and system probes. All heavy/external work runs off the
+// GUI thread via asynchronous QProcess calls.
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList games READ games NOTIFY gamesChanged)
+    Q_PROPERTY(int totalGameCount READ totalGameCount NOTIFY gamesChanged)
+    Q_PROPERTY(QString selectedGid READ selectedGid NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap selectedGame READ selectedGame NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap selectedTools READ selectedTools NOTIFY toolsChanged)
+    Q_PROPERTY(bool toolsBusy READ toolsBusy NOTIFY toolsChanged)
+    Q_PROPERTY(QVariantList variants READ variants NOTIFY catalogChanged)
+    Q_PROPERTY(QVariantList upscaleFilters READ upscaleFilters NOTIFY catalogChanged)
+    Q_PROPERTY(QStringList gpus READ gpus NOTIFY systemChanged)
+    Q_PROPERTY(QStringList locales READ locales CONSTANT)
+    Q_PROPERTY(QVariantList protons READ protons NOTIFY systemChanged)
+    Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(bool gamescopeInstalled READ gamescopeInstalled NOTIFY systemChanged)
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(QString runningGid READ runningGid NOTIFY runningChanged)
+    Q_PROPERTY(bool bridgeUp READ bridgeUp NOTIFY bridgeChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
+    Q_PROPERTY(QString logText READ logText NOTIFY logChanged)
+    Q_PROPERTY(QString commandPreview READ commandPreview NOTIFY previewChanged)
+    Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged)
+    Q_PROPERTY(bool doctorRunning READ doctorRunning NOTIFY doctorChanged)
+    Q_PROPERTY(QVariantList doctorRows READ doctorRows NOTIFY doctorChanged)
+    Q_PROPERTY(QVariantList liveThreads READ liveThreads NOTIFY threadsChanged)
+    Q_PROPERTY(bool threadsLoading READ threadsLoading NOTIFY threadsChanged)
+    Q_PROPERTY(QString threadsError READ threadsError NOTIFY threadsChanged)
+    Q_PROPERTY(QVariantMap activePrompt READ activePrompt NOTIFY promptChanged)
+    Q_PROPERTY(QString toastMessage READ toastMessage NOTIFY toastChanged)
+    Q_PROPERTY(bool toastIsError READ toastIsError NOTIFY toastChanged)
+    Q_PROPERTY(QVariantMap addDraft READ addDraft NOTIFY addDraftChanged)
+
+public:
+    explicit Backend(const QString &repoRoot = {}, const QString &configDir = {},
+                     FilePicker *picker = nullptr, QObject *parent = nullptr);
+    ~Backend() override;
+
+    QString repoRoot() const { return m_repoRoot; }
+    QString configDir() const { return m_configDir; }
+    QString gamesJsonPath() const;
+    QString configJsonPath() const;
+    QString upscaleJsonPath() const;
+
+    QVariantList games() const;
+    int totalGameCount() const { return m_games.size(); }
+    QString selectedGid() const { return m_selectedGid; }
+    QVariantMap selectedGame() const;
+    QVariantMap selectedTools() const { return m_selectedTools; }
+    bool toolsBusy() const { return m_toolsBusy; }
+    QVariantList variants() const { return m_variants; }
+    QVariantList upscaleFilters() const { return m_upscaleFilters; }
+    QStringList gpus() const { return m_gpus; }
+    QStringList locales() const;
+    QVariantList protons() const { return m_protons; }
+    QVariantMap settings() const { return m_settings; }
+    bool gamescopeInstalled() const { return m_gamescopeInstalled; }
+    bool running() const { return m_gameProc != nullptr; }
+    QString runningGid() const { return m_runningGid; }
+    bool bridgeUp() const { return m_bridgeUp; }
+    QString statusText() const { return m_statusText; }
+    QString logText() const { return m_logText; }
+    QString commandPreview() const { return m_commandPreview; }
+    QString searchQuery() const { return m_searchQuery; }
+    bool doctorRunning() const { return m_doctorProc != nullptr; }
+    QVariantList doctorRows() const { return m_doctorRows; }
+    QVariantList liveThreads() const { return m_liveThreads; }
+    bool threadsLoading() const { return m_threadsProc != nullptr; }
+    QString threadsError() const { return m_threadsError; }
+    QVariantMap activePrompt() const { return m_activePrompt; }
+    QString toastMessage() const { return m_toastMessage; }
+    bool toastIsError() const { return m_toastIsError; }
+    QVariantMap addDraft() const { return m_addDraft; }
+
+    void setSearchQuery(const QString &query);
+
+    Q_INVOKABLE void selectGame(const QString &gid);
+    Q_INVOKABLE void selectIndex(int row);
+    Q_INVOKABLE void selectRelative(int delta);
+    Q_INVOKABLE void reloadFromDisk();
+
+    Q_INVOKABLE void updateField(const QString &field, const QVariant &value);
+    Q_INVOKABLE void updateTranslateField(const QString &field, const QVariant &value);
+    Q_INVOKABLE void updateUpscaleFilter(const QString &filter);
+    Q_INVOKABLE void updateUpscaleRender(const QString &render);
+
+    Q_INVOKABLE void toggleTool(const QString &toolKey, bool enabled);
+    Q_INVOKABLE void fixRpgmakerPackage();
+    Q_INVOKABLE void refreshSelectedTools();
+    Q_INVOKABLE void redetectSelected();
+
+    Q_INVOKABLE void resetAddDraft();
+    Q_INVOKABLE void setAddDraftField(const QString &field, const QVariant &value);
+    Q_INVOKABLE void inspectAddPath(const QString &path);
+    Q_INVOKABLE void browseAddFile();
+    Q_INVOKABLE void browseAddFolder();
+    Q_INVOKABLE void browseSelectedPath();
+    Q_INVOKABLE bool commitAddGame();
+    Q_INVOKABLE void removeSelectedGame();
+
+    Q_INVOKABLE void launchSelected(const QString &mode = "normal");
+    Q_INVOKABLE void stopGame();
+    Q_INVOKABLE void resolvePrompt(int buttonIndex);
+    Q_INVOKABLE void clearLog();
+    Q_INVOKABLE void copyCommand();
+    Q_INVOKABLE void openGameFolder();
+    Q_INVOKABLE void openPrefixFolder();
+    Q_INVOKABLE void openTextbox();
+
+    Q_INVOKABLE void refreshGpus();
+    Q_INVOKABLE void saveSetting(const QString &key, const QVariant &value);
+    Q_INVOKABLE void runDoctor(bool liveTest = false);
+    Q_INVOKABLE void startThreadPicker();
+    Q_INVOKABLE void stopThreadPicker();
+    Q_INVOKABLE void savePickedThread(const QString &thread);
+    Q_INVOKABLE void dismissToast();
+
+    // Populates in-memory sample games for offscreen screenshot checks without
+    // touching the user's real ~/.config/migaki/ files.
+    void loadDemoData();
+
+    // Runs a quick headless self-test verifying repo root, core Python, and store.
+    static int runSelfTest(const QString &repoRoot, bool verbose);
+    static QString resolveRepoRoot();
+    static QString slugify(const QString &name);
+
+signals:
+    void gamesChanged();
+    void selectionChanged();
+    void toolsChanged();
+    void catalogChanged();
+    void systemChanged();
+    void settingsChanged();
+    void runningChanged();
+    void bridgeChanged();
+    void statusChanged();
+    void logChanged();
+    void previewChanged();
+    void searchChanged();
+    void doctorChanged();
+    void threadsChanged();
+    void promptChanged();
+    void toastChanged();
+    void addDraftChanged();
+    void gameAdded(const QString &gid);
+
+private:
+    using JsonCallback = std::function<void(const QJsonObject &, bool ok, const QString &err)>;
+
+    void loadCatalogDefaults();
+    void loadStores();
+    bool saveJsonAtomic(const QString &path, const QJsonObject &obj, bool backup);
+    bool saveGamesStore();
+    bool saveConfigStore();
+    bool saveUpscaleStore();
+    QString uniqueId(const QString &base) const;
+    QString cachedIconFor(const QString &gid) const;
+    QString lastBrowseDir() const;
+    void rememberBrowseDir(const QString &path);
+    void showToast(const QString &message, bool isError = false);
+
+    QProcessEnvironment coreEnv() const;
+    void runCoreJson(const QStringList &args, JsonCallback cb);
+    void probeSystemAsync();
+    void fetchMissingIcons();
+    void refreshPreview();
+    void refreshUpscaleProfile(const QString &gid);
+    void startLaunchProcess(const QString &gid, const QString &mode);
+    void appendLog(const QString &text);
+    void setStatus(const QString &text);
+    void killProcessGroup(QProcess *proc, int sig);
+
+    QString m_repoRoot;
+    QString m_configDir;
+    QString m_iconCacheDir;
+    FilePicker *m_picker = nullptr;
+    bool m_demoMode = false;
+
+    QJsonObject m_games;
+    QJsonObject m_upscale;
+    QVariantMap m_settings;
+    QVariantMap m_upscaleProfiles;
+
+    QString m_selectedGid;
+    QVariantMap m_selectedTools;
+    bool m_toolsBusy = false;
+
+    QVariantList m_variants;
+    QVariantList m_upscaleFilters;
+    QStringList m_gpus;
+    QVariantList m_protons;
+    bool m_gamescopeInstalled = false;
+
+    QString m_searchQuery;
+    QString m_statusText;
+    QString m_logText;
+    QString m_commandPreview;
+
+    QProcess *m_gameProc = nullptr;
+    QString m_runningGid;
+    QString m_runningMode;
+    std::unique_ptr<QEventLoopLocker> m_launchLocker;
+    bool m_bridgeUp = false;
+
+    QProcess *m_doctorProc = nullptr;
+    QVariantList m_doctorRows;
+
+    QProcess *m_threadsProc = nullptr;
+    QVariantList m_liveThreads;
+    QString m_threadsError;
+
+    QVariantMap m_activePrompt;
+    QString m_pendingKind;
+    QString m_pendingGid;
+    QString m_pendingMode;
+
+    QString m_toastMessage;
+    bool m_toastIsError = false;
+    QTimer m_toastTimer;
+
+    QVariantMap m_addDraft;
+    QSet<QString> m_iconAttempted;
+};

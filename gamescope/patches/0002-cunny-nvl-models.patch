@@ -518,12 +518,15 @@ index ffdf96e..1c0a46d 100644
  }
  
  
-+// TODO: Free the textures when cunny is not used anymore
-+static void update_cunny_buffers(uint32_t width, uint32_t height, uint32_t outWidth, uint32_t outHeight)
++static void update_cunny_buffers(uint32_t width, uint32_t height, uint32_t outWidth, uint32_t outHeight, uint32_t targets)
 +{
 +    if (g_output.cunnyA[0] != nullptr
++        && g_output.cunnyA[targets - 1] != nullptr
++        && g_output.cunnyOut != nullptr
 +        && g_output.cunnyA[0]->width() == width
-+        && g_output.cunnyA[0]->height() == height)
++        && g_output.cunnyA[0]->height() == height
++        && g_output.cunnyOut->width() == outWidth
++        && g_output.cunnyOut->height() == outHeight)
 +    {
 +        return;
 +    }
@@ -531,10 +534,7 @@ index ffdf96e..1c0a46d 100644
 +    CVulkanTexture::createFlags createFlags;
 +    createFlags.bSampled = true;
 +    createFlags.bStorage = true;
-+
-+    // Every model shares the allocation: 32 channels (8 targets) at the input
-+    // size, so switching upscalers never needs a reallocation.
-+    for (uint32_t tex = 0; tex < k_nCunnyTargets; tex++) {
++    for (uint32_t tex = 0; tex < targets; tex++) {
 +        g_output.cunnyA[tex] = new CVulkanTexture();
 +        if (!g_output.cunnyA[tex]->BInit(width, height, 1u, DRM_FORMAT_ABGR16161616F, createFlags, nullptr))
 +        {
@@ -548,7 +548,7 @@ index ffdf96e..1c0a46d 100644
 +            return;
 +        }
 +    }
-+
++    for (uint32_t tex = targets; tex < k_nCunnyTargets; tex++) { g_output.cunnyA[tex] = nullptr; g_output.cunnyB[tex] = nullptr; }
 +    g_output.cunnyOut = new CVulkanTexture();
 +    if (!g_output.cunnyOut->BInit(outWidth, outHeight, 1u, DRM_FORMAT_ARGB8888, createFlags, nullptr))
 +    {
@@ -579,7 +579,7 @@ index ffdf96e..1c0a46d 100644
 +		uint32_t outX = inputX * 2;
 +		uint32_t outY = inputY * 2;
 +
-+		update_cunny_buffers(inputX, inputY, outX, outY);
++		update_cunny_buffers(inputX, inputY, outX, outY, targets);
 +
 +		// Machine-readable observation for the Migaki launcher
 +		// (scripts/gamescope-migaki.sh --gameid parses this line). Emitted only

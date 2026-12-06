@@ -15,10 +15,12 @@ unset _SRC
 source "$SCRIPT_DIR/migaki-lib.sh"
 
 LIVE="auto"
+FROM_GUI=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --live) LIVE="yes"; shift ;;
     --no-live) LIVE="no"; shift ;;
+    --from-gui) FROM_GUI=1; shift ;;
     --help|-h) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: unknown option $1 (see --help)" >&2; exit 1 ;;
   esac
@@ -85,22 +87,97 @@ rm -f "$_TMPCONF"
 unset _PRESETS_OK _PJSON _TMPCONF _p
 
 # 4. GPUs + what the proton runner will default to.
-if command -v vulkaninfo >/dev/null 2>&1; then
+# When invoked from the GUI (--from-gui), prefer the cached GPU list + DRM sysfs
+# so clicking Doctor never wakes a sleeping discrete NVIDIA GPU from D3cold
+# (which causes a compositor-wide stutter on hybrid laptops). In CLI mode, run
+# vulkaninfo --summary at most ONCE and reuse its output.
+_GPU_CACHE="$HOME/.cache/migaki/gpus.json"
+_GPU_LIST=""
+_DGPU=""
+if [ "$FROM_GUI" = "1" ] && [ -f "$_GPU_CACHE" ]; then
+  _CACHED_OUT="$(python3 - "$_GPU_CACHE" <<'PY' 2>/dev/null || true
+import glob, json, os, sys
+ids = []
+for d in sorted(glob.glob("/sys/class/drm/card*/device")):
+    try:
+        v = open(os.path.join(d, "vendor")).read().strip().lower()
+        dev = open(os.path.join(d, "device")).read().strip().lower()
+        if v and dev:
+            ids.append(f"{v}:{dev}")
+    except OSError:
+        pass
+fp = "|".join(ids)
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+if data.get("fingerprint") == fp and isinstance(data.get("gpus"), list) and len(data["gpus"]) > 1:
+    names = [g for g in data["gpus"][1:] if isinstance(g, str) and g]
+    for n in names:
+        print("GPU:" + n)
+    dgpu = next((n for n in names if "NVIDIA" in n), "")
+    if dgpu:
+        print("DGPU:" + dgpu)
+PY
+)"
+  if [ -n "$_CACHED_OUT" ]; then
+    _GPU_LIST="$(printf '%s\n' "$_CACHED_OUT" | sed -n 's/^GPU://p')"
+    _DGPU="$(printf '%s\n' "$_CACHED_OUT" | sed -n 's/^DGPU://p' | head -n1)"
+  fi
+fi
+
+if [ -n "$_GPU_LIST" ]; then
+  ok "GPUs (cached): $(printf '%s' "$_GPU_LIST" | sed ':a;N;$!ba;s/\n/, /g')"
+  if [ -n "$_DGPU" ]; then
+    ok "proton DXVK default: discrete GPU '$_DGPU'"
+  fi
+elif [ "$FROM_GUI" = "1" ]; then
+  # Avoid waking D3cold dGPU from GUI Doctor; report DRM PCI adapters directly.
+  _DRM_GPUS=""
+  for _d in /sys/class/drm/card*/device; do
+    [ -f "$_d/vendor" ] || continue
+    _v="$(cat "$_d/vendor" 2>/dev/null)"; _dev="$(cat "$_d/device" 2>/dev/null)"
+    case "$_v" in 0x10de) _vn="NVIDIA" ;; 0x1002) _vn="AMD" ;; 0x8086) _vn="Intel" ;; *) _vn="$_v" ;; esac
+    _DRM_GPUS="${_DRM_GPUS:+$_DRM_GPUS, }$_vn ($_v:$_dev)"
+  done
+  [ -n "$_DRM_GPUS" ] && ok "GPUs (DRM): $_DRM_GPUS" || skip "no DRM GPUs detected"
+  unset _DRM_GPUS _d _v _dev _vn
+elif command -v vulkaninfo >/dev/null 2>&1; then
+  _VKINFO="$(vulkaninfo --summary 2>/dev/null || true)"
   echo "GPUs (vulkaninfo):"
-  vulkaninfo --summary 2>/dev/null | grep -i "deviceName" | sed 's/^/  /' | sort -u
+  printf '%s\n' "$_VKINFO" | grep -i "deviceName" | sed 's/^/  /' | sort -u
   pass=$((pass + 1))
+  _DGPU="$(printf '%s\n' "$_VKINFO" | python3 -c '
+import re, sys
+gpus, cur = [], {}
+for line in sys.stdin:
+    s = line.strip()
+    if re.match(r"^(GPU\d+:|GPU id)", s):
+        if cur: gpus.append(cur)
+        cur = {}
+    elif s.startswith("deviceName"):
+        if "name" in cur: gpus.append(cur); cur = {}
+        cur["name"] = s.split("=", 1)[1].strip()
+    elif s.startswith("deviceType"):
+        cur["type"] = s.split("=", 1)[1].strip().split("PHYSICAL_DEVICE_TYPE_")[-1]
+if cur: gpus.append(cur)
+disc = [g["name"] for g in gpus if g.get("type") == "DISCRETE_GPU" and g.get("name")]
+if disc:
+    nv = [n for n in disc if "NVIDIA" in n]
+    print((nv or disc)[0])
+' 2>/dev/null || true)"
+  if [ -n "$_DGPU" ]; then
+    ok "proton DXVK default: discrete GPU '$_DGPU'"
+  else
+    echo "note: no discrete GPU detected — proton launches use the loader default (override with --dxvk-device)"
+  fi
+  unset _VKINFO
 else
   skip "vulkaninfo not installed (device list unavailable)"
 fi
-if DGPU="$(ak_discrete_gpu_name)"; then
-  ok "proton DXVK default: discrete GPU '$DGPU'"
-else
-  echo "note: no discrete GPU detected — proton launches use the loader default (override with --dxvk-device)"
-fi
+unset _GPU_CACHE _GPU_LIST _DGPU _CACHED_OUT
 # Which GPU drives which output, and which one X11 renders with. A filtered
 # Chromium/RPGMaker window can present on any GPU that owns an active output,
 # so a hybrid laptop may legitimately pick the dGPU even when the compositor
 # renders on the iGPU.
+_OUT_DRM=""
 for _d in /sys/class/drm/card*-*; do
   [ -f "$_d/status" ] || continue
   _st="$(cat "$_d/status" 2>/dev/null)"
@@ -109,17 +186,25 @@ for _d in /sys/class/drm/card*-*; do
   _v="$(cat "/sys/class/drm/$_card/device/vendor" 2>/dev/null)"
   case "$_v" in 0x10de) _v=nvidia ;; 0x1002) _v=amd ;; 0x8086) _v=intel ;; *) : ;; esac
   echo "  connector $_conn: $_st/$_en${_v:+ (vendor $_v)}"
+  if [ "$_st" = "connected" ] && [ "$_en" = "enabled" ] && [ -z "$_OUT_DRM" ] && [ -n "$_v" ]; then
+    _OUT_DRM="$_v"
+  fi
 done
 unset _d _st _en _card _conn _v
-if OUTGPU="$(ak_output_gpu_vendor)"; then
+if [ "$FROM_GUI" = "1" ] && [ -n "$_OUT_DRM" ]; then
+  ok "output GPU: $_OUT_DRM — drives the active display ('auto' picks it)"
+elif OUTGPU="$(ak_output_gpu_vendor)"; then
   ok "output GPU: $OUTGPU — drives the active display ('auto' picks it)"
 else
   echo "note: output GPU unknown — the loader default is used"
 fi
-if DISPGPU="$(ak_display_gpu_vendor)"; then
-  ok "X11/GLX renderer: $DISPGPU"
-else
-  echo "note: X11/GLX renderer unknown (glxinfo missing)"
+unset _OUT_DRM
+if [ "$FROM_GUI" = "0" ]; then
+  if DISPGPU="$(ak_display_gpu_vendor)"; then
+    ok "X11/GLX renderer: $DISPGPU"
+  else
+    echo "note: X11/GLX renderer unknown (glxinfo missing)"
+  fi
 fi
 
 # 5. Runner backends.
@@ -338,26 +423,30 @@ else
   esac
 fi
 unset _ak_wl _ak_desk
-# gpui GUI + bridge smoke test (spawns bridge/main.py, prints the snapshot).
-_GUI=""
-for _cand in "$SCRIPT_DIR/../gui/bin/migaki-gui-x86_64" \
-             "$SCRIPT_DIR/../gui/target/release/migaki-gui"; do
-  [ -x "$_cand" ] && { _GUI="$_cand"; break; }
-done
-if [ -n "$_GUI" ]; then
-  if MIGAKI_ROOT="$SCRIPT_DIR/.." timeout 60 "$_GUI" --self-test >/dev/null 2>&1; then
-    ok "GUI + bridge (gpui self-test)"
-  else
-    bad "GUI self-test failed (run: migaki-gui --diagnose; log: ~/.cache/migaki/gui.log)"
-  fi
+# Qt Quick GUI + core smoke test (skip spawning a nested GUI when already inside it).
+if [ "$FROM_GUI" = "1" ]; then
+  ok "GUI (Qt Quick session active)"
 else
-  skip "gpui GUI binary (re-run install.sh to build it)"
+  _GUI=""
+  for _cand in "$SCRIPT_DIR/../gui/build/migaki-gui" \
+               "$HOME/.local/bin/migaki-gui"; do
+    [ -x "$_cand" ] && { _GUI="$_cand"; break; }
+  done
+  if [ -n "$_GUI" ]; then
+    if MIGAKI_ROOT="$SCRIPT_DIR/.." timeout 30 "$_GUI" --self-test >/dev/null 2>&1; then
+      ok "GUI (Qt Quick offscreen self-test)"
+    else
+      bad "GUI self-test failed (run: migaki-gui --diagnose)"
+    fi
+  else
+    skip "Qt Quick GUI binary (run ./install.sh to build it)"
+  fi
+  unset _GUI _cand
 fi
-unset _GUI _cand
 _BR=""
 for _b in brave brave-browser brave-origin chromium chromium-browser google-chrome google-chrome-stable chrome microsoft-edge microsoft-edge-stable vivaldi opera; do
   _p="$(command -v "$_b" 2>/dev/null)" || continue
-  if "$_p" --version 2>/dev/null | grep -qi "chromium\|chrome\|brave\|vivaldi\|opera\|edge"; then _BR="$_p"; break; fi
+  _BR="$_p"; break
 done
 # (default-browser resolution lives in install.sh; doctor only needs any pick.)
 if [ -n "$_BR" ]; then

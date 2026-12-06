@@ -107,6 +107,7 @@ fi
 # rebuild).
 step "shaders"
 [ -d "$SHADERS/CuNNy" ] || die "missing $SHADERS/CuNNy"
+rm -rf "$SOURCE/src/shaders/CuNNy"
 cp -a "$SHADERS/." "$SOURCE/src/shaders/"
 note "copied CuNNy shaders into src/shaders/"
 

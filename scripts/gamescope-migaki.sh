@@ -19,7 +19,9 @@
 #                      is ignored, so the game picks its own resolution
 #   --log FILE         where to tee gamescope's output (default with --gameid:
 #                      ~/.cache/migaki/upscale/<gameid>.log)
-#   --vk-device ID     Vulkan device for compositing (default: $MIGAKI_VK_DEVICE or 10de:1f9d)
+#   --vk-device ID     Vulkan PCI vendor:device ID for compositing
+#                      (default: $MIGAKI_VK_DEVICE; omitted when unset so
+#                      gamescope selects the active GPU automatically)
 #   --backend NAME     gamescope backend (default: sdl)
 #   --restore          let the game runner apply its vkBasalt Restore chain
 #                      (default: DISABLE_VKBASALT=1, CuNNy/Anime4K only)
@@ -53,7 +55,7 @@ core_cmd() { env PYTHONPATH="$REPO" python3 -m core "$@"; }
 FILTER="cunny"
 RENDER=""
 OUTPUT=""
-VKDEV="${MIGAKI_VK_DEVICE:-10de:1f9d}"
+VKDEV="${MIGAKI_VK_DEVICE:-}"
 BACKEND="sdl"
 RESTORE=0
 DRYRUN=0
@@ -168,8 +170,11 @@ if [ -n "${MIGAKI_GAMESCOPE_ARGS:-}" ]; then
   read -r -a extra <<< "$MIGAKI_GAMESCOPE_ARGS"
 fi
 
-gs_cmd=("$GS" --backend "$BACKEND" --fullscreen --prefer-vk-device "$VKDEV"
-        -w "$RW" -h "$RH" -W "$OW" -H "$OH" -F "$FILTER" "${extra[@]}" -- "$inner")
+gs_cmd=("$GS" --backend "$BACKEND" --fullscreen)
+if [ -n "$VKDEV" ]; then
+  gs_cmd+=(--prefer-vk-device "$VKDEV")
+fi
+gs_cmd+=(-w "$RW" -h "$RH" -W "$OW" -H "$OH" -F "$FILTER" "${extra[@]}" -- "$inner")
 
 # A run with a game id keeps a log to read the filter's observation from.
 if [ -z "$LOGFILE" ] && [ -n "$GAMEID" ]; then
@@ -199,6 +204,7 @@ if [ -n "$LOGFILE" ]; then
 else
   "${gs_cmd[@]}" || status=$?
 fi
+rm -f "$inner"
 
 # Record what the run observed. The fork prints one MIGAKI_UPSCALE line per size
 # change; its absence means the filter never engaged (the game already fills the

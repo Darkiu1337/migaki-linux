@@ -1,3 +1,4 @@
+"""Shared paths, constants, and metadata for Migaki."""
 import os
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -9,17 +10,24 @@ TRANSLATE_DIR = os.path.join(REPO_ROOT, "translate")
 CONFIG_DIR = os.path.expanduser("~/.config/migaki")
 GAMES_JSON = os.environ.get("MIGAKI_GAMES_JSON") or os.path.join(CONFIG_DIR, "games.json")
 CONFIG_JSON = os.path.join(CONFIG_DIR, "config.json")
-ICON_CACHE = os.path.expanduser("~/.cache/migaki/icons")
-GPU_CACHE = os.path.expanduser("~/.cache/migaki/gpus.json")
+TOOLS_STATE_JSON = os.path.join(CONFIG_DIR, "tools_state.json")
+
+CACHE_DIR = os.path.expanduser("~/.cache/migaki")
+ICON_CACHE = os.path.join(CACHE_DIR, "icons")
+GPU_CACHE = os.path.join(CACHE_DIR, "gpus.json")
+URM_CACHE_DIR = os.path.join(CACHE_DIR, "urm")
+DOWNLOAD_CACHE_DIR = os.path.join(CACHE_DIR, "downloads")
+
+DATA_DIR = os.path.expanduser("~/.local/share/migaki")
+BACKUPS_DIR = os.path.join(DATA_DIR, "backups")
+DEFAULT_PREFIX = os.path.join(DATA_DIR, "prefixes", "default")
 
 # Per-game upscale profile (observed resolution + recommendation) and the
 # gamescope fork install built by gamescope/build.sh.
 UPSCALE_JSON = os.path.join(CONFIG_DIR, "upscale.json")
-UPSCALE_LOG_DIR = os.path.expanduser("~/.cache/migaki/upscale")
+UPSCALE_LOG_DIR = os.path.join(CACHE_DIR, "upscale")
 GAMESCOPE_DIR = os.path.expanduser("~/.local/lib/migaki/gamescope")
 GAMESCOPE_BIN = os.path.join(GAMESCOPE_DIR, "bin", "gamescope")
-
-DEFAULT_PREFIX = os.path.join(os.path.expanduser("~"), ".local/share/migaki/prefixes/default")
 
 RUNNERS = {
     "proton": "Windows games (D3D9-12/Vulkan filtered; OpenGL runs unfiltered)",
@@ -27,22 +35,38 @@ RUNNERS = {
     "native": "Linux executables (Vulkan direct; OpenGL via Zink; 64-bit only)",
 }
 
-VARIANT_NOTES = {
-    "L": "strongest, highest GPU cost",
-    "M": "balanced",
-    "S": "lightest, cheapest",
-    "Soft_S": "for aliased art, light",
-    "Soft_M": "for aliased art, balanced",
-    "Soft_L": "for aliased art, strong",
-    "VL": "very large network, heavy",
-    "UL": "ultra large network, heaviest",
-    "Soft_VL": "soft-tuned very large, heavy",
-    "Soft_UL": "soft-tuned ultra large, heaviest",
-    # Clear presets (3D clarity); the manifest's own `note` is authoritative.
-    "Clear": "3D: sharpen soft/TAA image (neutral color)",
-    "Clear_Vivid": "3D: sharpness + color pop (washed-out art)",
-    "Clear_AA": "3D: anti-aliasing + sharpness",
-}
+# Structured metadata for each shader variant so GUI and CLI share one source
+# of truth for badges, target resolutions, relative GPU cost (1..8), and notes.
+VARIANT_CATALOG = (
+    {"id": "S", "family": "cnn", "badge": "CNN", "tier": "Light", "res": "480p – 720p", "cost": 1,
+     "note": "Lightest neural network; fast on integrated GPUs and small windows."},
+    {"id": "M", "family": "cnn", "badge": "CNN", "tier": "Balanced", "res": "720p – 900p", "cost": 2,
+     "note": "Balanced sharpness and speed; great default for 720p/768p visual novels."},
+    {"id": "L", "family": "cnn", "badge": "CNN", "tier": "Sharp", "res": "900p – 1080p", "cost": 3,
+     "note": "Strong line and texture reconstruction; ideal for 1080p visual novels."},
+    {"id": "VL", "family": "cnn", "badge": "CNN", "tier": "Very Large", "res": "1080p – 1440p", "cost": 6,
+     "note": "Larger network for fine high-res detail; high GPU cost."},
+    {"id": "UL", "family": "cnn", "badge": "CNN", "tier": "Ultra", "res": "1440p – 4K", "cost": 8,
+     "note": "Heaviest network; maximum quality and VRAM/GPU usage."},
+    {"id": "Soft_S", "family": "soft", "badge": "SOFT", "tier": "Light", "res": "480p – 720p", "cost": 1,
+     "note": "Soft-tuned light network for aliased or downscaled art."},
+    {"id": "Soft_M", "family": "soft", "badge": "SOFT", "tier": "Balanced", "res": "720p – 900p", "cost": 2,
+     "note": "Soft-tuned balanced network; reduces ringing on gradients."},
+    {"id": "Soft_L", "family": "soft", "badge": "SOFT", "tier": "Sharp", "res": "900p – 1080p", "cost": 3,
+     "note": "Soft-tuned strong network for soft artwork and blurred backgrounds."},
+    {"id": "Soft_VL", "family": "soft", "badge": "SOFT", "tier": "Very Large", "res": "1080p – 1440p", "cost": 6,
+     "note": "Soft-tuned very large network; heavy GPU cost."},
+    {"id": "Soft_UL", "family": "soft", "badge": "SOFT", "tier": "Ultra", "res": "1440p – 4K", "cost": 8,
+     "note": "Soft-tuned ultra network; heaviest GPU cost."},
+    {"id": "Clear", "family": "clear", "badge": "3D", "tier": "Sharpen", "res": "Native 3D", "cost": 1,
+     "note": "3D: sharpen soft/TAA image with neutral color (CAS)."},
+    {"id": "Clear_Vivid", "family": "clear", "badge": "3D", "tier": "Vivid", "res": "Native 3D", "cost": 2,
+     "note": "3D: CAS sharpness + gentle vibrance/contrast lift for washed-out art."},
+    {"id": "Clear_AA", "family": "clear", "badge": "3D", "tier": "AA + Sharp", "res": "Native 3D", "cost": 3,
+     "note": "3D: SMAA anti-aliasing followed by CAS sharpening."},
+)
+
+VARIANT_NOTES = {entry["id"]: entry["note"] for entry in VARIANT_CATALOG}
 
 LOCALES = (
     "ja_JP.UTF-8", "zh_CN.UTF-8", "zh_TW.UTF-8", "ko_KR.UTF-8",
@@ -50,8 +74,12 @@ LOCALES = (
     "ru_RU.UTF-8",
 )
 
-VKBASALT_ENV_VARS = ("VK_ADD_LAYER_PATH", "VK_INSTANCE_LAYERS",
-                     "ENABLE_VKBASALT", "VKBASALT_CONFIG_FILE")
+VKBASALT_ENV_VARS = (
+    "VK_ADD_LAYER_PATH",
+    "VK_INSTANCE_LAYERS",
+    "ENABLE_VKBASALT",
+    "VKBASALT_CONFIG_FILE",
+)
 
 TEXTBOX_PROG = "textbox.py"
 
@@ -62,7 +90,8 @@ def tool_path(current=None):
     A GUI launched from the desktop inherits a session PATH that often omits
     ~/.local/bin, so user-installed tools (rpgmaker-linux, …) would not
     resolve in the runners it spawns. Prepends the dir only when missing, so a
-    good PATH is left untouched."""
+    good PATH is left untouched.
+    """
     local_bin = os.path.expanduser("~/.local/bin")
     path = os.environ.get("PATH", "") if current is None else current
     parts = [p for p in path.split(os.pathsep) if p]

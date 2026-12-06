@@ -27,14 +27,16 @@ ak_config_get() {
   python3 -c "import json,sys; print(json.load(open('$MIGAKI_CONFIG')).get('$1', '$2'))" 2>/dev/null || printf '%s' "$2"
 }
 
-# Shader dir: explicit env wins, then config shader_dir, then the deployed XDG
-# dir, then the repo copy (dev). docs/limits.md.
+# Shader dir: explicit env wins, then config shader_dir, then the repo checkout
+# (always fresh after git pull), then the deployed XDG dir (standalone installs).
 _MIGAKI_XDG_SHADERS="$HOME/.local/share/gamescope/reshade/Shaders"
 _MIGAKI_CFG_SHADERS="$(ak_config_get shader_dir "")"
 if [ -n "${MIGAKI_SHADER_DIR:-}" ]; then
   : # kept as-is
 elif [ -n "$_MIGAKI_CFG_SHADERS" ] && [ -d "$_MIGAKI_CFG_SHADERS" ]; then
   MIGAKI_SHADER_DIR="$_MIGAKI_CFG_SHADERS"
+elif [ -d "$MIGAKI_ROOT/shaders" ] && [ -f "$MIGAKI_ROOT/shaders/Anime4K_Restore_L.fx" ]; then
+  MIGAKI_SHADER_DIR="$MIGAKI_ROOT/shaders"
 elif [ -d "$_MIGAKI_XDG_SHADERS" ]; then
   MIGAKI_SHADER_DIR="$_MIGAKI_XDG_SHADERS"
 else
@@ -433,15 +435,17 @@ ak_vkbasalt_env() {
   local confdir="$HOME/.config/migaki"
   mkdir -p "$confdir"
   local conf="$confdir/vkbasalt-${variant}.conf"
+  local tmpconf="$confdir/.vkbasalt-${variant}.conf.$$"
   if ak_is_preset "$variant"; then
-    ak_render_preset_conf "$variant" "$conf" "$MIGAKI_SHADER_DIR" \
-      || ak_die "failed to render preset '$variant' (check shaders/presets.json)"
+    ak_render_preset_conf "$variant" "$tmpconf" "$MIGAKI_SHADER_DIR" \
+      || { rm -f "$tmpconf"; ak_die "failed to render preset '$variant' (check shaders/presets.json)"; }
   else
     local shader="$MIGAKI_SHADER_DIR/Anime4K_Restore_${variant}.fx"
     [ -f "$shader" ] || ak_die "shader missing: $shader"
     sed -e "s|@SHADER_DIR@|$(dirname "$shader")|g" -e "s|@VARIANT@|$variant|g" \
-      "$MIGAKI_ROOT/shaders/vkbasalt.conf.in" > "$conf"
+      "$MIGAKI_ROOT/shaders/vkbasalt.conf.in" > "$tmpconf"
   fi
+  mv -f "$tmpconf" "$conf"
   local layer_dir
   layer_dir="$(ak_config_get layer_dir "")"
   local manifest lib
@@ -591,9 +595,10 @@ ak_pick_dir() {
 }
 
 # Wrapper-template patch/restore (shared NW.js manifest used by rpgmaker-linux).
-# The template location honors the wrapper's own custom-path file, then default.
+# Stored in a user-owned cache dir (never world-writable /tmp) and guarded so a
+# crashed previous run cannot overwrite the clean backup with a patched copy.
 MIGAKI_TEMPLATE=""
-MIGAKI_TEMPLATE_BACKUP="/tmp/rpg-template-package.json.bak-migaki"
+MIGAKI_TEMPLATE_BACKUP="$HOME/.cache/migaki/rpg-template-package.json.bak"
 
 ak_template_path() {
   if [ -z "$MIGAKI_TEMPLATE" ]; then
@@ -606,15 +611,21 @@ ak_template_patch() {
   local tpl
   tpl="$(ak_template_path)"
   ak_need python3
-  cp "$tpl" "$MIGAKI_TEMPLATE_BACKUP"
+  mkdir -p "$(dirname "$MIGAKI_TEMPLATE_BACKUP")"
+  if [ ! -f "$MIGAKI_TEMPLATE_BACKUP" ]; then
+    cp "$tpl" "$MIGAKI_TEMPLATE_BACKUP"
+  fi
   python3 - "$tpl" <<'EOF'
-import json, sys
+import json, os, sys
 p = sys.argv[1]
 d = json.load(open(p))
 extra = " --use-gl=angle --use-angle=vulkan --disable-gpu-sandbox --ignore-gpu-blocklist --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan"
 if "--use-angle=vulkan" not in d.get("chromium-args", ""):
     d["chromium-args"] = d.get("chromium-args", "") + extra
-json.dump(d, open(p, "w"), indent=2)
+tmp = p + ".migaki.tmp"
+with open(tmp, "w") as f:
+    json.dump(d, f, indent=2)
+os.replace(tmp, p)
 EOF
 }
 

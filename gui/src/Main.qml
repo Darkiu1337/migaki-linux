@@ -1,0 +1,1355 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    width: 1060
+    height: 700
+    minimumWidth: 780
+    minimumHeight: 500
+    visible: true
+    title: "Migaki"
+    color: theme.background
+
+    Material.theme: theme.light ? Material.Light : Material.Dark
+    Material.accent: theme.accent
+    Material.background: theme.background
+    Material.foreground: theme.foreground
+
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    // 0: Visuals, 1: Runner Tools, 2: System & Translation, 3: Logs
+    property int activeTab: 0
+    // "all" | "cnn" | "soft" | "clear"
+    property string variantFilter: "all"
+
+    readonly property bool textInputFocused: {
+        const item = win.activeFocusItem
+        return Boolean(item && (item instanceof TextInput || item instanceof TextEdit))
+    }
+    readonly property bool typing: dialogs.anyOpen || textInputFocused
+    readonly property var curGame: backend.selectedGame
+    readonly property bool hasSelection: Boolean(backend.selectedGid && curGame && curGame.gid)
+
+    // Keyboard-first shortcuts (Omarchy standard)
+    Shortcut { sequence: "?"; enabled: !win.textInputFocused; onActivated: dialogs.toggleHelp() }
+    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: dialogs.openAdd() }
+    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: dialogs.openDoctor() }
+    Shortcut { sequence: ","; enabled: !win.typing; onActivated: dialogs.openSettings() }
+    Shortcut { sequence: "/"; enabled: !win.typing; onActivated: searchField.forceActiveFocus() }
+    Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: backend.selectRelative(-1) }
+    Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: backend.selectRelative(1) }
+    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.activeTab = 0 }
+    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.activeTab = 1 }
+    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.activeTab = 2 }
+    Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.activeTab = 3 }
+    Shortcut {
+        sequence: "Space"
+        enabled: !win.typing && win.hasSelection
+        onActivated: backend.running ? backend.stopGame() : backend.launchSelected("normal")
+    }
+    Shortcut {
+        sequence: "U"
+        enabled: !win.typing && win.hasSelection && !backend.running
+        onActivated: backend.launchSelected("unfiltered")
+    }
+
+    Item {
+        anchors.fill: parent
+        LayoutMirroring.enabled: win.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // =================================================================
+            // Top Header Bar
+            // =================================================================
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 50
+                color: theme.surface
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 10
+
+                    Image {
+                        source: "qrc:/migaki.svg"
+                        sourceSize.width: 26
+                        sourceSize.height: 26
+                        Layout.preferredWidth: 26
+                        Layout.preferredHeight: 26
+                    }
+
+                    Label {
+                        text: "Migaki"
+                        font.pixelSize: theme.textSize + 3
+                        font.bold: true
+                        color: theme.foreground
+                    }
+
+                    // Compact live status indicator
+                    Rectangle {
+                        Layout.leftMargin: 4
+                        implicitWidth: statusRow.implicitWidth + 14
+                        implicitHeight: 22
+                        radius: Math.min(11, theme.radius > 0 ? 11 : 0)
+                        color: backend.running
+                               ? Qt.rgba(theme.success.r, theme.success.g, theme.success.b, 0.16)
+                               : theme.background
+                        border.width: 1
+                        border.color: backend.running ? theme.success : theme.border
+
+                        RowLayout {
+                            id: statusRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Rectangle {
+                                Layout.preferredWidth: 6
+                                Layout.preferredHeight: 6
+                                radius: 3
+                                color: backend.running ? theme.success
+                                       : (backend.bridgeUp ? theme.accent : theme.muted)
+                            }
+                            Label {
+                                text: backend.statusText
+                                font.pixelSize: Math.max(10, theme.textSize - 2)
+                                color: backend.running ? theme.success : theme.muted
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 240
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    AppButton {
+                        objectName: "addGameButton"
+                        primary: true
+                        text: qsTr("+ Add Game")
+                        onClicked: dialogs.openAdd()
+                    }
+
+                    AppButton {
+                        ghost: true
+                        text: qsTr("Doctor")
+                        onClicked: dialogs.openDoctor()
+                    }
+
+                    AppButton {
+                        ghost: true
+                        text: qsTr("Settings")
+                        onClicked: dialogs.openSettings()
+                    }
+
+                    AppButton {
+                        ghost: true
+                        text: "?"
+                        onClicked: dialogs.toggleHelp()
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: theme.border
+            }
+
+            // =================================================================
+            // Master-Detail Split
+            // =================================================================
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+
+                // --- Left Sidebar: Library ---
+                Rectangle {
+                    Layout.preferredWidth: 280
+                    Layout.fillHeight: true
+                    color: theme.surface
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 10
+
+                        TextField {
+                            id: searchField
+                            objectName: "searchField"
+                            Layout.fillWidth: true
+                            implicitHeight: 36
+                            topInset: 0
+                            bottomInset: 0
+                            topPadding: 6
+                            bottomPadding: 6
+                            font.pixelSize: theme.textSize
+                            placeholderText: qsTr("Search library… (/)")
+                            text: backend.searchQuery
+                            onTextEdited: backend.searchQuery = text
+                            Keys.onEscapePressed: {
+                                backend.searchQuery = ""
+                                searchField.focus = false
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: gameList
+                                objectName: "gameList"
+                                anchors.fill: parent
+                                clip: true
+                                spacing: 4
+                                model: backend.games
+
+                                delegate: Rectangle {
+                                    id: rowDelegate
+                                    required property var modelData
+                                    required property int index
+                                    readonly property bool isSelected: modelData.gid === backend.selectedGid
+
+                                    width: ListView.view.width
+                                    height: 56
+                                    radius: Math.min(4, theme.radius)
+                                    color: isSelected
+                                           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
+                                           : (rowHover.hovered ? theme.surfaceRaised : "transparent")
+                                    border.width: isSelected ? 1 : 0
+                                    border.color: isSelected ? theme.accent : "transparent"
+
+                                    Behavior on color { ColorAnimation { duration: 60 } }
+
+                                    HoverHandler {
+                                        id: rowHover
+                                        cursorShape: Qt.PointingHandCursor
+                                    }
+                                    TapHandler {
+                                        onTapped: backend.selectGame(rowDelegate.modelData.gid)
+                                    }
+
+                                    Rectangle {
+                                        visible: rowDelegate.isSelected
+                                        width: 3
+                                        height: parent.height - 12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 2
+                                        radius: Math.min(2, theme.radius)
+                                        color: theme.accent
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                            radius: Math.min(4, theme.radius)
+                                            color: theme.background
+                                            border.width: 1
+                                            border.color: theme.border
+
+                                            Image {
+                                                anchors.fill: parent
+                                                anchors.margins: 2
+                                                source: rowDelegate.modelData.icon || ""
+                                                fillMode: Image.PreserveAspectFit
+                                                visible: status === Image.Ready
+                                            }
+                                            Label {
+                                                anchors.centerIn: parent
+                                                visible: !rowDelegate.modelData.icon
+                                                text: (rowDelegate.modelData.name || "M").substring(0, 1).toUpperCase()
+                                                font.bold: true
+                                                font.pixelSize: theme.textSize
+                                                color: theme.accent
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: rowDelegate.modelData.name || ""
+                                                elide: Text.ElideRight
+                                                font.pixelSize: theme.textSize - 1
+                                                font.weight: rowDelegate.isSelected ? Font.DemiBold : Font.Normal
+                                                color: theme.foreground
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 5
+
+                                                Label {
+                                                    text: rowDelegate.modelData.runnerLabel || ""
+                                                    font.pixelSize: Math.max(10, theme.textSize - 3)
+                                                    color: theme.muted
+                                                }
+
+                                                Label {
+                                                    text: "·"
+                                                    font.pixelSize: Math.max(10, theme.textSize - 3)
+                                                    color: theme.muted
+                                                }
+
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: rowDelegate.modelData.modeTag || ""
+                                                    elide: Text.ElideRight
+                                                    font.pixelSize: Math.max(10, theme.textSize - 3)
+                                                    color: rowDelegate.modelData.upscaleOn
+                                                           ? theme.colors.cyan
+                                                           : (rowDelegate.modelData.shadersOn ? theme.accent : theme.muted)
+                                                }
+
+                                                Rectangle {
+                                                    visible: Boolean(rowDelegate.modelData.running)
+                                                    Layout.preferredWidth: 7
+                                                    Layout.preferredHeight: 7
+                                                    radius: 4
+                                                    color: theme.success
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Label {
+                                anchors.centerIn: parent
+                                width: parent.width - 16
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                visible: gameList.count === 0
+                                text: backend.totalGameCount === 0
+                                      ? qsTr("Press N to add a game")
+                                      : qsTr("No games match \"%1\".").arg(backend.searchQuery)
+                                color: theme.muted
+                                font.pixelSize: theme.textSize - 2
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: theme.border
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("%Ln game(s) · N Add · Space Play", "", backend.totalGameCount)
+                            font.pixelSize: Math.max(10, theme.textSize - 3)
+                            color: theme.muted
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                // Vertical divider
+                Rectangle {
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    color: theme.border
+                }
+
+                // --- Right Pane: Detail Workspace ---
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    // Minimal empty state (no filler paragraphs)
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        visible: !win.hasSelection
+                        spacing: 12
+
+                        Image {
+                            Layout.alignment: Qt.AlignHCenter
+                            source: "qrc:/migaki.svg"
+                            sourceSize.width: 44
+                            sourceSize.height: 44
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Migaki"
+                            font.pixelSize: theme.textSize + 5
+                            font.bold: true
+                            color: theme.foreground
+                        }
+                        AppButton {
+                            Layout.alignment: Qt.AlignHCenter
+                            primary: true
+                            text: qsTr("+ Add Game")
+                            onClicked: dialogs.openAdd()
+                        }
+                    }
+
+                    // Active Game Workspace
+                    ColumnLayout {
+                        anchors.fill: parent
+                        visible: win.hasSelection
+                        spacing: 0
+
+                        // --- Compact Game Hero Header ---
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: heroRow.implicitHeight + 18
+                            color: theme.background
+
+                            RowLayout {
+                                id: heroRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 18
+                                anchors.rightMargin: 18
+                                anchors.topMargin: 10
+                                anchors.bottomMargin: 8
+                                spacing: 10
+
+                                Rectangle {
+                                    Layout.preferredWidth: 36
+                                    Layout.preferredHeight: 36
+                                    radius: Math.min(5, theme.radius)
+                                    color: theme.surface
+                                    border.width: 1
+                                    border.color: theme.border
+
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        source: win.curGame.icon || ""
+                                        fillMode: Image.PreserveAspectFit
+                                        visible: status === Image.Ready
+                                    }
+                                    Label {
+                                        anchors.centerIn: parent
+                                        visible: !win.curGame.icon
+                                        text: (win.curGame.name || "M").substring(0, 1).toUpperCase()
+                                        font.bold: true
+                                        font.pixelSize: theme.textSize + 4
+                                        color: theme.accent
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Label {
+                                            text: win.curGame.name || ""
+                                            font.pixelSize: theme.textSize + 4
+                                            font.bold: true
+                                            color: theme.foreground
+                                            elide: Text.ElideRight
+                                            Layout.maximumWidth: 360
+                                        }
+                                        Rectangle {
+                                            visible: Boolean(backend.selectedTools && backend.selectedTools.detect && backend.selectedTools.detect.detail)
+                                            implicitWidth: engLbl.implicitWidth + 10
+                                            implicitHeight: 18
+                                            radius: Math.min(3, theme.radius)
+                                            color: theme.surfaceRaised
+                                            border.width: 1
+                                            border.color: theme.border
+                                            Label {
+                                                id: engLbl
+                                                anchors.centerIn: parent
+                                                text: (backend.selectedTools && backend.selectedTools.detect)
+                                                      ? (backend.selectedTools.detect.detail || "")
+                                                      : ""
+                                                font.pixelSize: Math.max(9, theme.textSize - 3)
+                                                color: theme.muted
+                                            }
+                                        }
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: win.curGame.path || ""
+                                        elide: Text.ElideMiddle
+                                        font.pixelSize: theme.textSize - 2
+                                        color: theme.muted
+                                    }
+                                }
+
+                                // Slim Action Buttons (28px)
+                                RowLayout {
+                                    spacing: 5
+
+                                    AppButton {
+                                        objectName: "playButton"
+                                        primary: !backend.running
+                                        danger: backend.running
+                                        text: backend.running ? qsTr("Stop") : qsTr("Play")
+                                        onClicked: backend.running ? backend.stopGame() : backend.launchSelected("normal")
+                                    }
+
+                                    AppButton {
+                                        visible: Boolean(win.curGame.translate && win.curGame.translate.enabled === "1")
+                                        enabled: !backend.running
+                                        text: qsTr("Translate")
+                                        onClicked: backend.launchSelected("translate")
+                                    }
+
+                                    AppButton {
+                                        enabled: !backend.running
+                                        text: qsTr("A/B")
+                                        tooltip: qsTr("Launch unfiltered baseline")
+                                        onClicked: backend.launchSelected("unfiltered")
+                                    }
+
+                                    AppButton {
+                                        text: qsTr("Folder")
+                                        onClicked: backend.openGameFolder()
+                                    }
+
+                                    AppButton {
+                                        text: qsTr("Remove")
+                                        onClicked: dialogs.openDeleteConfirm()
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- Slim Section Tabs (26px) ---
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 18
+                            Layout.rightMargin: 18
+                            Layout.bottomMargin: 8
+                            spacing: 5
+
+                            Repeater {
+                                model: [
+                                    { idx: 0, title: qsTr("Visuals & Upscale") },
+                                    { idx: 1, title: qsTr("Runner Tools") },
+                                    { idx: 2, title: qsTr("System & Translation") },
+                                    { idx: 3, title: qsTr("Logs & Command") }
+                                ]
+                                Rectangle {
+                                    required property var modelData
+                                    readonly property bool active: win.activeTab === modelData.idx
+                                    implicitWidth: tabLbl.implicitWidth + 18
+                                    implicitHeight: 26
+                                    radius: Math.min(4, theme.radius)
+                                    color: active
+                                           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.16 : 0.18)
+                                           : (tabHover.hovered ? theme.surface : "transparent")
+                                    border.width: 1
+                                    border.color: active ? theme.accent : theme.border
+
+                                    Behavior on color { ColorAnimation { duration: 60 } }
+
+                                    HoverHandler {
+                                        id: tabHover
+                                        cursorShape: Qt.PointingHandCursor
+                                    }
+                                    TapHandler { onTapped: win.activeTab = modelData.idx }
+
+                                    Label {
+                                        id: tabLbl
+                                        anchors.centerIn: parent
+                                        text: modelData.title
+                                        font.pixelSize: theme.textSize - 2
+                                        font.bold: active
+                                        color: active ? theme.accent : theme.foreground
+                                    }
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: theme.border
+                        }
+
+                        // --- Tab Pages ---
+                        StackLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            currentIndex: win.activeTab
+
+                            // =================================================
+                            // TAB 0: Visuals & Upscaling
+                            // =================================================
+                            Item {
+                                Flickable {
+                                    anchors.fill: parent
+                                    contentWidth: width
+                                    contentHeight: visCol.implicitHeight + 28
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    ColumnLayout {
+                                        id: visCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 14
+                                        spacing: 10
+
+                                        // Compact 3-way pipeline selector
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: [
+                                                    { id: "shaders", title: qsTr("Shaders (vkBasalt)"), desc: qsTr("Anime4K Restore / 3D Clear") },
+                                                    { id: "upscale", title: qsTr("2x Upscale (gamescope)"), desc: qsTr("CuNNy / Anime4K 2x") },
+                                                    { id: "off", title: qsTr("Off"), desc: qsTr("Unfiltered") }
+                                                ]
+                                                Rectangle {
+                                                    required property var modelData
+                                                    readonly property string curMode: win.curGame.upscale === "1"
+                                                                                      ? "upscale"
+                                                                                      : (win.curGame.shaders === "0" ? "off" : "shaders")
+                                                    readonly property bool active: curMode === modelData.id
+
+                                                    Layout.fillWidth: true
+                                                    Layout.fillHeight: true
+                                                    implicitHeight: mCol.implicitHeight + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: active
+                                                           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
+                                                           : (mHover.hovered ? theme.surfaceRaised : theme.surface)
+                                                    border.width: active ? 1.5 : 1
+                                                    border.color: active ? theme.accent : theme.border
+
+                                                    Behavior on color { ColorAnimation { duration: 60 } }
+
+                                                    HoverHandler {
+                                                        id: mHover
+                                                        cursorShape: Qt.PointingHandCursor
+                                                    }
+                                                    TapHandler {
+                                                        onTapped: {
+                                                            if (modelData.id === "shaders") {
+                                                                backend.updateField("upscale", "0")
+                                                                backend.updateField("shaders", "1")
+                                                            } else if (modelData.id === "upscale") {
+                                                                backend.updateField("upscale", "1")
+                                                                backend.updateField("shaders", "0")
+                                                            } else {
+                                                                backend.updateField("upscale", "0")
+                                                                backend.updateField("shaders", "0")
+                                                            }
+                                                        }
+                                                    }
+
+                                                    ColumnLayout {
+                                                        id: mCol
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 10
+                                                        anchors.rightMargin: 10
+                                                        anchors.topMargin: 7
+                                                        anchors.bottomMargin: 7
+                                                        spacing: 1
+                                                        Label {
+                                                            text: modelData.title
+                                                            font.bold: true
+                                                            font.pixelSize: theme.textSize - 1
+                                                            color: active ? theme.accent : theme.foreground
+                                                        }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: modelData.desc
+                                                            elide: Text.ElideRight
+                                                            font.pixelSize: theme.textSize - 2
+                                                            color: theme.muted
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // --- Shader Variants Section ---
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            visible: win.curGame.upscale !== "1" && win.curGame.shaders !== "0"
+                                            spacing: 6
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Label {
+                                                    text: qsTr("Shader Preset")
+                                                    font.pixelSize: theme.textSize
+                                                    font.bold: true
+                                                    color: theme.foreground
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                                Repeater {
+                                                    model: [
+                                                        { id: "all", label: qsTr("All") },
+                                                        { id: "cnn", label: "CNN" },
+                                                        { id: "soft", label: "Soft" },
+                                                        { id: "clear", label: "3D Clear" }
+                                                    ]
+                                                    Rectangle {
+                                                        required property var modelData
+                                                        readonly property bool sel: win.variantFilter === modelData.id
+                                                        implicitWidth: fLbl.implicitWidth + 14
+                                                        implicitHeight: 22
+                                                        radius: Math.min(3, theme.radius)
+                                                        color: sel ? theme.accent : theme.surface
+                                                        border.width: 1
+                                                        border.color: sel ? theme.accent : theme.border
+                                                        Behavior on color { ColorAnimation { duration: 60 } }
+                                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                                        TapHandler { onTapped: win.variantFilter = modelData.id }
+                                                        Label {
+                                                            id: fLbl
+                                                            anchors.centerIn: parent
+                                                            text: modelData.label
+                                                            font.pixelSize: theme.textSize - 2
+                                                            font.bold: sel
+                                                            color: sel ? theme.accentForeground : theme.foreground
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Repeater {
+                                                model: backend.variants
+                                                VariantCard {
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    visible: win.variantFilter === "all" || win.variantFilter === modelData.family
+                                                    variantId: modelData.id || ""
+                                                    badge: modelData.badge || "CNN"
+                                                    tier: modelData.tier || ""
+                                                    resolution: modelData.res || ""
+                                                    cost: modelData.cost || 1
+                                                    note: modelData.note || ""
+                                                    selected: (win.curGame.variant || "L") === modelData.id
+                                                    onClicked: backend.updateField("variant", modelData.id)
+                                                }
+                                            }
+                                        }
+
+                                        // --- 2x Upscale Section ---
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            visible: win.curGame.upscale === "1"
+                                            implicitHeight: upCol.implicitHeight + 20
+                                            radius: theme.radius
+                                            color: theme.surface
+                                            border.width: 1
+                                            border.color: theme.border
+
+                                            ColumnLayout {
+                                                id: upCol
+                                                anchors.fill: parent
+                                                anchors.margins: 10
+                                                spacing: 10
+
+                                                readonly property var prof: win.curGame.upscale_profile || ({})
+
+                                                Label {
+                                                    text: qsTr("2x Neural Upscaler (gamescope)")
+                                                    font.pixelSize: theme.textSize
+                                                    font.bold: true
+                                                    color: theme.foreground
+                                                }
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    visible: !backend.gamescopeInstalled
+                                                    implicitHeight: gsWarn.implicitHeight + 10
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: Qt.rgba(theme.warning.r, theme.warning.g, theme.warning.b, 0.14)
+                                                    border.width: 1
+                                                    border.color: theme.warning
+                                                    Label {
+                                                        id: gsWarn
+                                                        anchors.fill: parent
+                                                        anchors.margins: 5
+                                                        wrapMode: Text.Wrap
+                                                        color: theme.warning
+                                                        font.pixelSize: theme.textSize - 2
+                                                        text: qsTr("Packaged gamescope not installed (~/.local/lib/migaki/gamescope). Run ./install.sh.")
+                                                    }
+                                                }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 10
+                                                    Label { text: qsTr("Upscaler Filter"); font.pixelSize: theme.textSize - 1; color: theme.foreground }
+                                                    ComboBox {
+                                                        Layout.preferredWidth: 240
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        font.pixelSize: theme.textSize - 1
+                                                        Material.roundedScale: theme.radius
+                                                        model: backend.upscaleFilters
+                                                        textRole: "label"
+                                                        currentIndex: {
+                                                            const cur = upCol.prof.filter || "cunny"
+                                                            for (let i = 0; i < backend.upscaleFilters.length; ++i) {
+                                                                if (backend.upscaleFilters[i].value === cur)
+                                                                    return i
+                                                            }
+                                                            return 0
+                                                        }
+                                                        onActivated: function(idx) {
+                                                            backend.updateUpscaleFilter(backend.upscaleFilters[idx].value)
+                                                        }
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 10
+                                                    Label { text: qsTr("Render Resolution"); font.pixelSize: theme.textSize - 1; color: theme.foreground }
+                                                    TextField {
+                                                        id: renderField
+                                                        Layout.preferredWidth: 130
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        topPadding: 4
+                                                        bottomPadding: 4
+                                                        font.pixelSize: theme.textSize - 1
+                                                        placeholderText: upCol.prof.render || "960x540"
+                                                        text: upCol.prof.render_set ? (upCol.prof.render || "") : ""
+                                                        onEditingFinished: backend.updateUpscaleRender(text)
+                                                    }
+                                                    AppButton {
+                                                        text: qsTr("Auto")
+                                                        enabled: Boolean(upCol.prof.render_set)
+                                                        onClicked: {
+                                                            renderField.text = ""
+                                                            backend.updateUpscaleRender("")
+                                                        }
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                }
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    implicitHeight: obsCol.implicitHeight + 12
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: theme.background
+                                                    border.width: 1
+                                                    border.color: theme.border
+
+                                                    ColumnLayout {
+                                                        id: obsCol
+                                                        anchors.fill: parent
+                                                        anchors.margins: 6
+                                                        spacing: 3
+                                                        RowLayout {
+                                                            spacing: 8
+                                                            Label {
+                                                                text: qsTr("Verdict:")
+                                                                font.bold: true
+                                                                font.pixelSize: theme.textSize - 2
+                                                                color: theme.muted
+                                                            }
+                                                            Label {
+                                                                text: (upCol.prof.verdict || "disabled").toUpperCase()
+                                                                font.bold: true
+                                                                font.pixelSize: theme.textSize - 2
+                                                                color: upCol.prof.verdict === "exact" ? theme.success
+                                                                       : (upCol.prof.verdict === "disabled" ? theme.muted : theme.warning)
+                                                            }
+                                                            Label {
+                                                                visible: Boolean(upCol.prof.observed_input)
+                                                                text: qsTr("Input %1 -> 2x %2 -> Output %3")
+                                                                          .arg(upCol.prof.observed_input || "-")
+                                                                          .arg(upCol.prof.observed_cnn || "-")
+                                                                          .arg(upCol.prof.output || "-")
+                                                                font.pixelSize: theme.textSize - 2
+                                                                color: theme.muted
+                                                            }
+                                                        }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: upCol.prof.note || ""
+                                                            wrapMode: Text.Wrap
+                                                            font.pixelSize: theme.textSize - 2
+                                                            color: theme.muted
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // --- Frame Cap & Overlay ---
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            implicitHeight: perfRow.implicitHeight + 16
+                                            radius: theme.radius
+                                            color: theme.surface
+                                            border.width: 1
+                                            border.color: theme.border
+
+                                            RowLayout {
+                                                id: perfRow
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 10
+                                                anchors.rightMargin: 10
+                                                anchors.topMargin: 8
+                                                anchors.bottomMargin: 8
+                                                spacing: 8
+
+                                                Label {
+                                                    text: qsTr("FPS Cap")
+                                                    font.bold: true
+                                                    font.pixelSize: theme.textSize - 1
+                                                    color: theme.foreground
+                                                }
+
+                                                Repeater {
+                                                    model: ["30", "60", "90", "120", "144", "off"]
+                                                    Rectangle {
+                                                        required property string modelData
+                                                        readonly property bool sel: (win.curGame.fps || "60") === modelData
+                                                        implicitWidth: fpsLbl.implicitWidth + 14
+                                                        implicitHeight: 24
+                                                        radius: Math.min(3, theme.radius)
+                                                        color: sel ? theme.accent : theme.background
+                                                        border.width: 1
+                                                        border.color: sel ? theme.accent : theme.border
+                                                        Behavior on color { ColorAnimation { duration: 60 } }
+                                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                                        TapHandler { onTapped: backend.updateField("fps", modelData) }
+                                                        Label {
+                                                            id: fpsLbl
+                                                            anchors.centerIn: parent
+                                                            text: modelData === "off" ? qsTr("Off") : modelData
+                                                            font.pixelSize: theme.textSize - 2
+                                                            font.bold: sel
+                                                            color: sel ? theme.accentForeground : theme.foreground
+                                                        }
+                                                    }
+                                                }
+
+                                                Item { Layout.fillWidth: true }
+
+                                                Label {
+                                                    text: qsTr("MangoHud")
+                                                    font.pixelSize: theme.textSize - 1
+                                                    color: theme.foreground
+                                                }
+                                                AppSwitch {
+                                                    checked: win.curGame.hud === "1"
+                                                    onToggled: function(val) { backend.updateField("hud", val ? "1" : "0") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // =================================================
+                            // TAB 1: Runner Tools
+                            // =================================================
+                            Item {
+                                Flickable {
+                                    anchors.fill: parent
+                                    contentWidth: width
+                                    contentHeight: toolsPane.implicitHeight + 28
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    RunnerToolsPane {
+                                        id: toolsPane
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 14
+                                        game: win.curGame
+                                        tools: backend.selectedTools
+                                    }
+                                }
+                            }
+
+                            // =================================================
+                            // TAB 2: System & Translation
+                            // =================================================
+                            Item {
+                                Flickable {
+                                    anchors.fill: parent
+                                    contentWidth: width
+                                    contentHeight: sysCol.implicitHeight + 28
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    ColumnLayout {
+                                        id: sysCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 14
+                                        spacing: 10
+
+                                        // Game Target & GPU
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            implicitHeight: idCol.implicitHeight + 20
+                                            radius: theme.radius
+                                            color: theme.surface
+                                            border.width: 1
+                                            border.color: theme.border
+
+                                            ColumnLayout {
+                                                id: idCol
+                                                anchors.fill: parent
+                                                anchors.margins: 10
+                                                spacing: 8
+
+                                                Label {
+                                                    text: qsTr("Game Target & Hardware")
+                                                    font.pixelSize: theme.textSize
+                                                    font.bold: true
+                                                    color: theme.foreground
+                                                }
+
+                                                GridLayout {
+                                                    Layout.fillWidth: true
+                                                    columns: 2
+                                                    columnSpacing: 12
+                                                    rowSpacing: 8
+
+                                                    Label { text: qsTr("Name"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                                                    TextField {
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        topPadding: 4
+                                                        bottomPadding: 4
+                                                        font.pixelSize: theme.textSize - 1
+                                                        text: win.curGame.name || ""
+                                                        onEditingFinished: if (text.trim() !== "") backend.updateField("name", text.trim())
+                                                    }
+
+                                                    Label { text: qsTr("Runner"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                                                    ComboBox {
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        font.pixelSize: theme.textSize - 1
+                                                        Material.roundedScale: theme.radius
+                                                        model: [
+                                                            { value: "proton", label: qsTr("Proton (Windows)") },
+                                                            { value: "rpgmaker", label: qsTr("RPG Maker (MV/MZ)") },
+                                                            { value: "native", label: qsTr("Native (Linux)") }
+                                                        ]
+                                                        textRole: "label"
+                                                        currentIndex: {
+                                                            const r = win.curGame.runner || "proton"
+                                                            return r === "rpgmaker" ? 1 : (r === "native" ? 2 : 0)
+                                                        }
+                                                        onActivated: function(idx) {
+                                                            const vals = ["proton", "rpgmaker", "native"]
+                                                            backend.updateField("runner", vals[idx])
+                                                        }
+                                                    }
+
+                                                    Label { text: qsTr("Location"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+                                                        TextField {
+                                                            Layout.fillWidth: true
+                                                            implicitHeight: 30
+                                                            topInset: 0
+                                                            bottomInset: 0
+                                                            topPadding: 4
+                                                            bottomPadding: 4
+                                                            font.pixelSize: theme.textSize - 1
+                                                            text: win.curGame.path || ""
+                                                            onEditingFinished: backend.updateField("path", text.trim())
+                                                        }
+                                                        AppButton {
+                                                            text: qsTr("Browse…")
+                                                            onClicked: backend.browseSelectedPath()
+                                                        }
+                                                        AppButton {
+                                                            text: qsTr("Re-detect")
+                                                            onClicked: backend.redetectSelected()
+                                                        }
+                                                    }
+
+                                                    Label { text: qsTr("GPU"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+                                                        ComboBox {
+                                                            Layout.fillWidth: true
+                                                            implicitHeight: 30
+                                                            topInset: 0
+                                                            bottomInset: 0
+                                                            font.pixelSize: theme.textSize - 1
+                                                            Material.roundedScale: theme.radius
+                                                            model: backend.gpus
+                                                            currentIndex: {
+                                                                const idx = backend.gpus.indexOf(win.curGame.gpu || "auto (discrete GPU preferred)")
+                                                                return idx >= 0 ? idx : 0
+                                                            }
+                                                            onActivated: function(idx) {
+                                                                backend.updateField("gpu", backend.gpus[idx])
+                                                            }
+                                                        }
+                                                        AppButton {
+                                                            text: qsTr("Refresh")
+                                                            onClicked: backend.refreshGpus()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Live VN Translation
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            visible: win.curGame.runner !== "native"
+                                            implicitHeight: trCol.implicitHeight + 20
+                                            radius: theme.radius
+                                            color: theme.surface
+                                            border.width: 1
+                                            border.color: theme.border
+
+                                            ColumnLayout {
+                                                id: trCol
+                                                anchors.fill: parent
+                                                anchors.margins: 10
+                                                spacing: 8
+
+                                                readonly property var trCfg: win.curGame.translate || ({})
+                                                readonly property bool trOn: trCfg.enabled === "1"
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: qsTr("Live VN Translation (DeepL + Textbox)")
+                                                        font.pixelSize: theme.textSize
+                                                        font.bold: true
+                                                        color: theme.foreground
+                                                    }
+                                                    AppSwitch {
+                                                        checked: trCol.trOn
+                                                        onToggled: function(val) { backend.updateTranslateField("enabled", val ? "1" : "0") }
+                                                    }
+                                                }
+
+                                                GridLayout {
+                                                    Layout.fillWidth: true
+                                                    visible: trCol.trOn
+                                                    columns: 2
+                                                    columnSpacing: 12
+                                                    rowSpacing: 8
+
+                                                    Label { text: qsTr("Hook Code"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                                                    TextField {
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        topPadding: 4
+                                                        bottomPadding: 4
+                                                        font.pixelSize: theme.textSize - 1
+                                                        placeholderText: qsTr("Optional (e.g. /HQN-4@...)")
+                                                        text: trCol.trCfg.hook_code || ""
+                                                        onEditingFinished: backend.updateTranslateField("hook_code", text.trim())
+                                                    }
+
+                                                    Label { text: qsTr("Saved Thread"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            font.pixelSize: theme.textSize - 1
+                                                            text: trCol.trCfg.thread ? trCol.trCfg.thread : qsTr("Auto-detect")
+                                                            color: trCol.trCfg.thread ? theme.foreground : theme.muted
+                                                        }
+                                                        AppButton {
+                                                            text: qsTr("Pick Thread…")
+                                                            onClicked: dialogs.openThreads()
+                                                        }
+                                                        AppButton {
+                                                            text: qsTr("Setup Hooker")
+                                                            enabled: !backend.running
+                                                            onClicked: backend.launchSelected("translate-setup")
+                                                        }
+                                                        AppButton {
+                                                            text: qsTr("Open Textbox")
+                                                            onClicked: backend.openTextbox()
+                                                        }
+                                                    }
+                                                }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    visible: trCol.trOn
+                                                    spacing: 14
+                                                    CheckBox {
+                                                        text: qsTr("Show DeepL browser")
+                                                        font.pixelSize: theme.textSize - 2
+                                                        checked: trCol.trCfg.show_browser === "1"
+                                                        onToggled: backend.updateTranslateField("show_browser", checked ? "1" : "0")
+                                                    }
+                                                    CheckBox {
+                                                        text: qsTr("Show Textractor (debug)")
+                                                        font.pixelSize: theme.textSize - 2
+                                                        checked: trCol.trCfg.show_hooker === "1"
+                                                        onToggled: backend.updateTranslateField("show_hooker", checked ? "1" : "0")
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // =================================================
+                            // TAB 3: Logs & Command Preview
+                            // =================================================
+                            Item {
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 14
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: cmdRow.implicitHeight + 12
+                                        radius: theme.radius
+                                        color: theme.surface
+                                        border.width: 1
+                                        border.color: theme.border
+
+                                        RowLayout {
+                                            id: cmdRow
+                                            anchors.fill: parent
+                                            anchors.margins: 6
+                                            spacing: 8
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: backend.commandPreview || qsTr("No command preview available.")
+                                                font.family: "monospace"
+                                                font.pixelSize: theme.textSize - 2
+                                                wrapMode: Text.WrapAnywhere
+                                                color: theme.foreground
+                                            }
+                                            AppButton {
+                                                text: qsTr("Copy")
+                                                onClicked: backend.copyCommand()
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            text: qsTr("Run Output")
+                                            font.bold: true
+                                            font.pixelSize: theme.textSize - 1
+                                            color: theme.foreground
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        AppButton {
+                                            text: qsTr("Clear")
+                                            onClicked: backend.clearLog()
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        radius: theme.radius
+                                        color: theme.surface
+                                        border.width: 1
+                                        border.color: theme.border
+
+                                        ScrollView {
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            clip: true
+
+                                            TextArea {
+                                                readOnly: true
+                                                wrapMode: TextEdit.Wrap
+                                                font.family: "monospace"
+                                                font.pixelSize: theme.textSize - 2
+                                                color: theme.foreground
+                                                background: null
+                                                text: backend.logText || qsTr("No logs yet.")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Compact Floating Toast ---
+        Rectangle {
+            visible: backend.toastMessage.length > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            implicitWidth: Math.min(parent.width - 40, toastLbl.implicitWidth + 24)
+            implicitHeight: toastLbl.implicitHeight + 10
+            radius: Math.min(4, theme.radius)
+            color: backend.toastIsError ? theme.danger : theme.accent
+            z: 50
+
+            TapHandler { onTapped: backend.dismissToast() }
+
+            Label {
+                id: toastLbl
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, win.width - 64)
+                wrapMode: Text.Wrap
+                text: backend.toastMessage
+                font.pixelSize: theme.textSize - 2
+                font.bold: true
+                color: backend.toastIsError ? "#ffffff" : theme.accentForeground
+            }
+        }
+    }
+
+    Dialogs {
+        id: dialogs
+        anchors.fill: parent
+        rightToLeft: win.rightToLeft
+    }
+}

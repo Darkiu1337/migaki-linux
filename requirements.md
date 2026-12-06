@@ -68,51 +68,31 @@ Vulkan headers**:
 
 `install.sh` builds into `~/.local` and records `layer_dir` in `config.json`.
 
-## GUI (Rust + gpui)
+## GUI (C++ & Qt Quick)
 
-The launcher GUI is a Rust binary (`gui/`, gpui 0.2.2) that speaks NDJSON to
-`bridge/main.py`; it needs no Qt. Runtime libraries: `libxkbcommon`, `libxcb`
-(+ `libxcb-xkb`) and a working Vulkan driver/loader (the same one gamescope and
-the filter already require). Building from source additionally needs a Rust
-toolchain (edition 2024, stable ≥ 1.85).
+The launcher GUI is a native C++17 / Qt Quick (QML) app (`gui/`) styled after
+Omarchy's own desktop apps. It reads Omarchy's live theme
+(`~/.local/state/omarchy/current/theme/colors.toml`), Hyprland's window
+rounding via its event socket, and Omarchy's language (`en` and `pt-BR`), and
+uses `xdg-desktop-portal` over D-Bus for native file/folder pickers.
 
-| Distro | Runtime libraries |
+| Distro | Build & runtime packages |
 |---|---|
-| Arch | `sudo pacman -S libxkbcommon libxkbcommon-x11 libxcb` |
-| Debian / Ubuntu | `sudo apt install libxkbcommon0 libxkbcommon-x11-0 libxcb1 libxcb-xkb1` |
-| Fedora | `sudo dnf install libxkbcommon libxkbcommon-x11 libxcb` |
+| Arch / Omarchy | `sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-svg qt6-wayland` |
+| Debian / Ubuntu | `sudo apt install build-essential cmake qt6-base-dev qt6-declarative-dev libqt6svg6-dev qt6-wayland qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window` |
+| Fedora | `sudo dnf install gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtwayland` |
 
-The runtime libraries the shipped binary links are `libxkbcommon.so.0`,
-`libxkbcommon-x11.so.0`, `libxcb.so.1` and `libxcb-xkb.so.1`; `install.sh`
-checks them and installs the packages above.
+Build and test locally:
 
-`install.sh` never compiles anything: it uses the prebuilt
-`migaki-gui-x86_64` committed in `gui/bin/`.
-Rust is only needed by developers who want a local build
-(`cargo build --release` in `gui/`, which additionally needs `pkg-config`,
-`libxkbcommon-dev`/`-devel` and `libxcb1-dev`/`libxcb-devel`); refresh the
-committed binary with
-`cd gui && cargo build --release --locked && install -m755 target/release/migaki-gui bin/migaki-gui-x86_64 && strip bin/migaki-gui-x86_64`.
+```sh
+./gui/bin/build        # compiles gui/build/migaki-gui
+./gui/bin/test         # runs C++ & offscreen QML test suite
+```
 
-From that checkout the installer installs `~/.local/bin/migaki-gui`
-as a wrapper that exports `MIGAKI_ROOT`, and a `migaki-gui.desktop` entry
-(`StartupWMClass=migaki`).
-
-The GUI reads omarchy's live theme files
-(`~/.local/state/omarchy/current/theme/{colors,shell}.toml`) at start and repolls
-them every 2 s, honours `gui.font` / `gui.font_size` from config.json, and has
-no in-app theme switch. `migaki-gui --diagnose` prints the checkout root,
-python, theme directory and bridge log, then runs `--self-test` (spawn the
-bridge, print its snapshot).
-
-The top-bar **Settings** dialog also has a Proton picker
-(`core.system.list_protons()`): it lists the builds under the common
-`compatibilitytools.d` folders (Steam, Flatpak, `/usr`) with UMU-Proton pinned;
-a build without new WoW64 support is flagged and falls back to UMU-Proton at
-launch. The picker stores an **absolute path** in `proton` (`""` = umu-managed);
-`install.sh` seeds the verified build's path, and a bare or stale value is
-resolved by name — otherwise the runner falls back to UMU-Proton. `migaki
-doctor` validates that the configured Proton resolves.
+`install.sh` builds `gui/build/migaki-gui`, installs `~/.local/bin/migaki-gui`
+as a wrapper exporting `MIGAKI_ROOT`, and writes `migaki-gui.desktop`
+(`StartupWMClass=migaki-gui`). `migaki-gui --diagnose` verifies the checkout
+root and core catalog offscreen.
 
 ## Textbox (PySide6 + Qt Quick)
 

@@ -45,9 +45,21 @@ upscaler exists (`migaki upscale <id>`); it is off unless you turn it on.
 * **32-bit D3D titles filter too** — the Proton runner defaults to Wine new
   WoW64, so 32-bit games present a 64-bit Vulkan swapchain the layer can hook
   (opt out per game with `wow64=0` if a title refuses it).
-* **Per-game library** (TUI + gpui GUI sharing one JSON store): variant,
-  GPU, fps cap, overlay, locale, prefix mode, a **shader on/off switch** and
-  the optional 2x upscale.
+* **Per-game library** (TUI + Omarchy-native C++ Qt Quick GUI sharing one JSON
+  store): variant, GPU, fps cap, overlay, locale, prefix mode, a **shader
+  on/off switch**, the optional 2x upscale, and per-runner tools.
+* **Per-runner game tools (ported from AniShade)** — instant toggles right on
+  the game's **Runner Tools** tab with automatic backup/restore:
+  * **RPG Maker MV/MZ**: `Migaki_HideTextbox.js` (`H` to hide/show textbox),
+    `Migaki_NoAltSkip.js` (stops `Alt` / `Alt+Tab` / `Alt+Enter` from skipping
+    dialogue while keeping `Ctrl`), `Migaki_SaveSlots100.js` (100 manual save
+    slots + MZ `_globalInfo` crash guard), plus `package.json` compatibility
+    checks and repairs.
+  * **Ren'Py (Native Linux & Proton)**: **Universal Ren'Py Mod (URM)**
+    (`game/0x52_URM.rpa`, downloaded once from `0x52.dev` and cached locally),
+    **Live Textbox Editor** (`game/zz_migaki_textbox.rpy`, press `Shift+T` /
+    `F8` in-game, with static `.rpy`/`.rpyc`/`.rpa` pre-install conflict scan),
+    and per-game `RENPY_RENDERER` override.
 * **A/B comparison** — the unfiltered launch withholds the layer, the overlay
   and the upscale wrapper, so the loader never sees vkBasalt and the frame is
   a plain single-pass render.
@@ -81,10 +93,11 @@ upscaler exists (`migaki upscale <id>`); it is off unless you turn it on.
   the pointer). An optional auto-built **name glossary** and **context
   injection** keep names consistent and resolve pronouns across lines.
   Details: `docs/translate.md`.
-* **Theme** — the GUI reads omarchy's live theme files
-  (`~/.local/state/omarchy/current/theme`) and repaints when `omarchy theme
-  set` rewrites them; the textbox uses the KDE Quick Controls style. No in-app
-  theme switch.
+* **Theme & language** — the Qt Quick GUI follows Omarchy's live palette
+  (`~/.local/state/omarchy/current/theme/colors.toml`, light and dark),
+  Hyprland's `decoration:rounding` via its event socket, and Omarchy's language
+  (`~/.config/omarchy/language`, shipping English and `pt-BR`). Without Omarchy
+  it falls back cleanly to a dark palette.
 * **Settings** (top bar) — a per-app GUI font (defaults to your monospace
   font), a Proton picker over the common `compatibilitytools.d` folders
   (UMU-Proton is always available), and a **Refresh GPUs** button.
@@ -112,26 +125,34 @@ git clone https://github.com/Darkiu1337/migaki-linux.git && cd migaki-linux
 ./install.sh --ask           # same, but confirm each optional piece
 ./install.sh --check-only    # audit only (no changes)
 ./install.sh --dry-run       # show what would be installed
-migaki                       # TUI  |  migaki-gui  # gpui GUI
+migaki                       # TUI  |  migaki-gui  # Qt Quick GUI
 ```
 
 Per-distro package names and prerequisites: `requirements.md`. A working Vulkan
 **driver + loader** is assumed — the installer does not install graphics
-drivers. `install.sh` uses the prebuilt Rust GUI committed in `gui/bin/`
-(nothing is compiled), then installs
-`~/.local/bin/migaki-gui` as a small wrapper (`MIGAKI_ROOT`) plus the `migaki`
-symlink (`vn-launch` / `vn-textbox` / `vn-translate` with translation support)
-and adds that directory to your shell `PATH`. One shared Wine prefix lives under
-`~/.local/share/migaki/prefixes/`; personal defaults in
+drivers. `install.sh` compiles the native C++ Qt Quick GUI in `gui/` via CMake,
+then installs `~/.local/bin/migaki-gui` as a small wrapper (`MIGAKI_ROOT`) plus
+the `migaki` symlink (`vn-launch` / `vn-textbox` / `vn-translate` with
+translation support) and adds that directory to your shell `PATH`. One shared
+Wine prefix lives under `~/.local/share/migaki/prefixes/`; personal defaults in
 `~/.config/migaki/config.json`. Run `./uninstall.sh` to remove the deployed
 pieces again (shaders, symlinks, desktop entries, GNOME extension, caches) — it
 never touches your game library or config.
 
-In the GUI the top bar has **Settings** and **Quit**; everything else is
-per-game in the editor and the game list. The editor is one tabbed card —
-**Game** (runner, location, name), **System** (GPU, language, FPS cap, prefix),
-**Visuals** (shaders and variant, overlay, 2x upscale, render) and
-**Translation** — and its Save stays disabled until the game location is set.
+### GUI Shortcuts
+
+| Key | Action |
+|---|---|
+| `Space` | Launch or stop selected game |
+| `U` | Launch unfiltered A/B comparison |
+| `N` | Add a new game |
+| `/` | Search library |
+| `Up` / `Down` | Select previous / next game |
+| `1` – `4` | Switch detail tab (Visuals, Runner Tools, System, Logs) |
+| `D` | Open System Doctor |
+| `,` | Open Settings |
+| `?` | Show or hide shortcuts overlay |
+| `Q` | Quit |
 
 ## Troubleshooting
 
@@ -148,15 +169,17 @@ Bridge stderr is appended to `~/.cache/migaki/gui.log`. Set
 
 * `scripts/` — TUI + per-runner launchers (`proton`, `rpgmaker`, `native`) and
   `gamescope-migaki.sh` (the optional 2x upscale launcher)
-* `core/` — Qt-free shared library: store, command building, process mgmt,
-  detection, icons (imported by TUI/GUI/textbox). `python3 -m core
-  <launch|add|set|tset|remove|gpus|upscale-show|upscale-render|upscale-note>`
-  is the TUI's write path (one store, backups, validation).
+* `core/` — Qt-free shared Python library: store, pure-Python engine detection
+  (`detect.py`), command building, process mgmt, icons, upscale profiles, and
+  per-runner tools (`tools_rpgmaker.py`, `tools_renpy.py`). `python3 -m core`
+  exposes a unified JSON/CLI surface shared by GUI, TUI, and wrappers.
 * `gamescope/` — provenance of the gamescope fork that carries the CuNNy
   filter: pinned base, patches, shader sources, `build.sh` (see
   `gamescope/README.md`)
-* `gui/` — gpui (Rust) frontend: `src/` window/dialogs/theme, `bridge/` the
-  NDJSON client for `bridge/main.py` (prebuilt binary in `gui/bin/`)
+* `gui/` — Omarchy-native C++ / Qt Quick (QML) frontend built with CMake
+  (`src/` window/components/dialogs/theme/translator/portal file picker,
+  `src/i18n/` catalogs, `tests/` QtTest offscreen suite)
+* `tests/` — Python unit tests for `core/` (`test_core.py`, `test_tools.py`)
 * `translate/` — VN translation: hook launcher, DeepL bridge, Luna-style textbox
   (`bridge-fixed/` holds the prebuilt bridge DLLs)
 * `shaders/` — ported `.fx` files + `gen_restore_fx.py` port generator

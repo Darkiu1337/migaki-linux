@@ -1,0 +1,153 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Sleek desktop shader variant card adapted to Omarchy's live theme.
+Rectangle {
+    id: card
+
+    required property string variantId
+    required property string badge
+    required property string tier
+    required property string resolution
+    required property int cost
+    required property string note
+    required property bool selected
+
+    signal clicked()
+
+    implicitHeight: contentCol.implicitHeight + 14
+    radius: Math.min(5, theme.radius)
+    color: selected
+           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
+           : (hoverHandler.hovered ? theme.surfaceRaised : theme.surface)
+    border.width: selected ? 1.5 : 1
+    border.color: selected ? theme.accent : theme.border
+
+    Behavior on color { ColorAnimation { duration: 60 } }
+
+    HoverHandler {
+        id: hoverHandler
+        cursorShape: Qt.PointingHandCursor
+    }
+    TapHandler { onTapped: card.clicked() }
+
+    ColumnLayout {
+        id: contentCol
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+        anchors.topMargin: 7
+        anchors.bottomMargin: 7
+        spacing: 3
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 7
+
+            Rectangle {
+                implicitWidth: badgeLbl.implicitWidth + 10
+                implicitHeight: 18
+                radius: Math.min(3, theme.radius)
+                color: badge === "SOFT"
+                       ? Qt.rgba(theme.colors.cyan.r, theme.colors.cyan.g, theme.colors.cyan.b, 0.18)
+                       : badge === "3D"
+                         ? Qt.rgba(theme.colors.magenta.r, theme.colors.magenta.g, theme.colors.magenta.b, 0.18)
+                         : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+
+                Label {
+                    id: badgeLbl
+                    anchors.centerIn: parent
+                    text: card.badge
+                    font.pixelSize: Math.max(9, theme.textSize - 3)
+                    font.bold: true
+                    color: badge === "SOFT"
+                           ? theme.colors.cyan
+                           : badge === "3D" ? theme.colors.magenta : theme.accent
+                }
+            }
+
+            Label {
+                text: card.variantId.indexOf("Clear") === 0
+                      ? card.variantId.replace("_", " ")
+                      : qsTr("Restore %1").arg(card.variantId.replace("_", " "))
+                font.pixelSize: theme.textSize - 1
+                font.bold: true
+                color: theme.foreground
+            }
+
+            Label {
+                text: "(" + card.localizedTier + ")"
+                font.pixelSize: theme.textSize - 2
+                color: theme.muted
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Label {
+                text: card.resolution
+                font.pixelSize: theme.textSize - 2
+                color: theme.muted
+            }
+
+            Row {
+                spacing: 2
+                Repeater {
+                    model: 8
+                    Rectangle {
+                        required property int index
+                        width: 3
+                        height: 10
+                        radius: Math.min(1, theme.radius)
+                        color: index < card.cost
+                               ? (card.cost >= 6 ? theme.warning : theme.accent)
+                               : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.14)
+                    }
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            text: card.localizedNote
+            wrapMode: Text.Wrap
+            font.pixelSize: theme.textSize - 2
+            color: theme.muted
+        }
+    }
+
+    readonly property string localizedTier: {
+        void translator.language
+        switch (card.tier) {
+        case "Light": return qsTr("Light")
+        case "Balanced": return qsTr("Balanced")
+        case "Sharp": return qsTr("Sharp")
+        case "Very Large": return qsTr("Very Large")
+        case "Ultra": return qsTr("Ultra")
+        case "Sharpen": return qsTr("Sharpen")
+        case "Vivid": return qsTr("Vivid")
+        case "AA + Sharp": return qsTr("AA + Sharp")
+        default: return card.tier
+        }
+    }
+
+    readonly property string localizedNote: {
+        void translator.language
+        switch (card.variantId) {
+        case "S": return qsTr("Lightest neural network; fast on integrated GPUs and small windows.")
+        case "M": return qsTr("Balanced sharpness and speed; great default for 720p/768p visual novels.")
+        case "L": return qsTr("Strong line and texture reconstruction; ideal for 1080p visual novels.")
+        case "VL": return qsTr("Larger network for fine high-res detail; high GPU cost.")
+        case "UL": return qsTr("Heaviest network; maximum quality and VRAM/GPU usage.")
+        case "Soft_S": return qsTr("Soft-tuned light network for aliased or downscaled art.")
+        case "Soft_M": return qsTr("Soft-tuned balanced network; reduces ringing on gradients.")
+        case "Soft_L": return qsTr("Soft-tuned strong network for soft artwork and blurred backgrounds.")
+        case "Soft_VL": return qsTr("Soft-tuned very large network; heavy GPU cost.")
+        case "Soft_UL": return qsTr("Soft-tuned ultra network; heaviest GPU cost.")
+        case "Clear": return qsTr("3D: sharpen soft/TAA image with neutral color (CAS).")
+        case "Clear_Vivid": return qsTr("3D: CAS sharpness + gentle vibrance/contrast lift for washed-out art.")
+        case "Clear_AA": return qsTr("3D: SMAA anti-aliasing followed by CAS sharpening.")
+        default: return card.note
+        }
+    }
+}
