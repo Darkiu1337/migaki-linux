@@ -24,6 +24,9 @@ ColumnLayout {
     readonly property bool rpgSupported: Boolean(rpg.supported)
     readonly property bool renpySupported: Boolean(renpy.supported)
     readonly property string runner: (game && game.runner) ? game.runner : "proton"
+    readonly property bool upscaleOn: Boolean(game && game.upscale === "1")
+    readonly property bool forceGrabCursor: Boolean(game &&
+        String(game.gamescope_args || "").split(/\s+/).indexOf("--force-grab-cursor") !== -1)
 
     // --- RPG Maker MV / MZ Tools ---
     Rectangle {
@@ -792,6 +795,65 @@ ColumnLayout {
                     }
                 }
                 Item { Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // --- Gamescope input (2x Upscale) ---
+    Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: grabCol.implicitHeight + 20
+        radius: theme.radius
+        color: theme.surface
+        border.width: 1
+        border.color: theme.border
+
+        ColumnLayout {
+            id: grabCol
+            anchors.fill: parent
+            anchors.margins: 10
+            spacing: 8
+
+            Label {
+                text: qsTr("Gamescope Input")
+                font.pixelSize: theme.textSize
+                font.bold: true
+                color: theme.foreground
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Label {
+                        text: qsTr("Force Grab Cursor")
+                        font.bold: true
+                        font.pixelSize: theme.textSize - 1
+                        color: theme.foreground
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Always use relative mouse mode. Fixes menu hover flicker in some games (e.g. KiriKiri visual novels).")
+                        wrapMode: Text.Wrap
+                        font.pixelSize: theme.textSize - 2
+                        color: theme.muted
+                    }
+                }
+                AppSwitch {
+                    enabled: root.upscaleOn
+                    checked: root.forceGrabCursor
+                    onToggled: function(val) { backend.setForceGrabCursor(val) }
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: !root.upscaleOn
+                text: qsTr("Enable 2x Upscale to change this.")
+                font.pixelSize: theme.textSize - 2
+                color: theme.muted
             }
         }
     }

@@ -19,6 +19,9 @@
 #                      is ignored, so the game picks its own resolution
 #   --log FILE         where to tee gamescope's output (default with --gameid:
 #                      ~/.cache/migaki/upscale/<gameid>.log)
+#   --gs-args "..."    extra gamescope arguments, space separated
+#                      (e.g. "--force-grab-cursor"); MIGAKI_GAMESCOPE_ARGS is
+#                      still honoured and applied first
 #   --vk-device ID     Vulkan PCI vendor:device ID for compositing
 #                      (default: $MIGAKI_VK_DEVICE; omitted when unset so
 #                      gamescope selects the active GPU automatically)
@@ -63,6 +66,7 @@ DRYRUN=0
 PROBE=0
 GAMEID=""
 LOGFILE=""
+GSARGS=""
 GSLIB="${MIGAKI_GAMESCOPE_LIB:-$HOME/.local/libxres/lib}"
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed 's/^# \{0,1\}//; /^set -euo/d'; }
@@ -77,6 +81,7 @@ while [ $# -gt 0 ]; do
     --refresh)  REFRESH="${2:?--refresh needs Hz}"; shift 2 ;;
     --gameid)   GAMEID="${2:?--gameid needs an id}"; shift 2 ;;
     --log)      LOGFILE="${2:?--log needs a file}"; shift 2 ;;
+    --gs-args)  GSARGS="${2:?--gs-args needs a value}"; shift 2 ;;
     --probe)    PROBE=1; shift ;;
     --vk-device) VKDEV="${2:?--vk-device needs an id}"; shift 2 ;;
     --backend)  BACKEND="${2:?--backend needs a value}"; shift 2 ;;
@@ -173,6 +178,11 @@ unset gs_libdir gs_root
 extra=()
 if [ -n "${MIGAKI_GAMESCOPE_ARGS:-}" ]; then
   read -r -a extra <<< "$MIGAKI_GAMESCOPE_ARGS"
+fi
+if [ -n "$GSARGS" ]; then
+  read -r -a gs_extra <<< "$GSARGS"
+  extra+=("${gs_extra[@]}")
+  unset gs_extra
 fi
 
 if [ -z "$REFRESH" ]; then

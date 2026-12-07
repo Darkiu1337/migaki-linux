@@ -767,6 +767,26 @@ void Backend::updateUpscaleRender(const QString &render) {
     refreshPreview();
 }
 
+void Backend::setForceGrabCursor(bool enabled) {
+    if (m_selectedGid.isEmpty() || !m_games.contains(m_selectedGid))
+        return;
+    QJsonObject game = m_games.value(m_selectedGid).toObject();
+    const QString flag = QStringLiteral("--force-grab-cursor");
+    QStringList args = game.value("gamescope_args").toString()
+                           .split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+    args.removeAll(flag);
+    if (enabled)
+        args.append(flag);
+    if (args.isEmpty())
+        game.remove("gamescope_args");
+    else
+        game.insert("gamescope_args", args.join(QLatin1Char(' ')));
+    m_games.insert(m_selectedGid, game);
+    saveGamesStore();
+    emit selectionChanged();
+    schedulePreviewRefresh();
+}
+
 QProcessEnvironment Backend::coreEnv() const {
     return m_cachedCoreEnv;
 }

@@ -160,6 +160,12 @@ private slots:
         QCOMPARE(backend.selectedGame().value("upscale_profile").toMap().value("filter").toString(),
                  QString("cunny-4x24"));
 
+        backend.setForceGrabCursor(true);
+        QCOMPARE(backend.selectedGame().value("gamescope_args").toString(),
+                 QString("--force-grab-cursor"));
+        backend.setForceGrabCursor(false);
+        QVERIFY(!backend.selectedGame().contains("gamescope_args"));
+
         // Verify persisted atomically to disk.
         Backend reloaded("", cfg.path(), &picker);
         QCOMPARE(reloaded.totalGameCount(), 1);

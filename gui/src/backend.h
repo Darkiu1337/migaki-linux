@@ -121,6 +121,7 @@ public:
     Q_INVOKABLE void updateTranslateField(const QString &field, const QVariant &value);
     Q_INVOKABLE void updateUpscaleFilter(const QString &filter);
     Q_INVOKABLE void updateUpscaleRender(const QString &render);
+    Q_INVOKABLE void setForceGrabCursor(bool enabled);
 
     Q_INVOKABLE void toggleTool(const QString &toolKey, bool enabled);
     Q_INVOKABLE void runUnrenAction(const QString &action, bool overwrite = false, bool tryHarder = false);

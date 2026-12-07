@@ -149,6 +149,19 @@ class CommandAndUpscaleTests(unittest.TestCase):
         self.assertNotIn("shaders L", mode_up)
         self.assertNotIn("--restore", argv_up)
 
+    def test_upscale_passes_per_game_gamescope_args(self):
+        game = {"runner": "proton", "path": "/g/a.exe", "upscale": "1",
+                "shaders": "0", "variant": "L", "hud": "0",
+                "gamescope_args": "--force-grab-cursor"}
+        with mock.patch("core.upscale.filter_for", return_value="cunny"), \
+             mock.patch("os.access", return_value=True):
+            argv = commands.build_command(game, "g1")
+        self.assertIn("--gs-args", argv)
+        self.assertEqual(argv[argv.index("--gs-args") + 1], "--force-grab-cursor")
+        self.assertIn("--", argv)
+        self.assertLess(argv.index("--gs-args"), argv.index("--"))
+        self.assertEqual(argv[-1], "/g/a.exe")
+
     def test_engine_base_detects_mz_mv_plugins_and_renpy(self):
         with tempfile.TemporaryDirectory() as tmp:
             mz = Path(tmp) / "MZ"

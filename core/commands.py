@@ -134,6 +134,11 @@ def _with_upscale(game, gid, argv):
         pci_id = system.gpu_pci_id(gpu)
         if pci_id:
             wrapper += ["--vk-device", pci_id]
+        # Optional per-game gamescope arguments (space separated), e.g.
+        # `--force-grab-cursor` for titles that need pointer confinement.
+        gs_args = (game.get("gamescope_args") or "").strip()
+        if gs_args:
+            wrapper += ["--gs-args", gs_args]
         wrapper.append("--")
         return wrapper + argv
     print(
