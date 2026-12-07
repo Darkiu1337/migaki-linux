@@ -293,9 +293,6 @@ ApplicationWindow {
                                                       ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45)
                                                       : (rowHover.hovered ? theme.border : "transparent")
 
-                                        Behavior on color { ColorAnimation { duration: 75 } }
-                                        Behavior on border.color { ColorAnimation { duration: 75 } }
-
                                         // Signature cyan -> violet active indicator pill
                                         Rectangle {
                                             visible: rowDelegate.isSelected
@@ -697,7 +694,6 @@ ApplicationWindow {
                                                 anchors.bottomMargin: 4
                                                 radius: theme.radiusSm
                                                 color: tabHover.hovered && !active ? theme.surfaceRaised : "transparent"
-                                                Behavior on color { ColorAnimation { duration: 70 } }
                                             }
 
                                             Label {
@@ -711,7 +707,6 @@ ApplicationWindow {
                                                 font.pixelSize: heroCol.compactTabs ? (theme.textSize - 2) : (theme.textSize - 1)
                                                 font.weight: active ? Font.DemiBold : Font.Medium
                                                 color: active ? theme.foreground : (tabHover.hovered ? theme.foreground : theme.muted)
-                                                Behavior on color { ColorAnimation { duration: 70 } }
                                             }
 
                                             Rectangle {
@@ -927,7 +922,7 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                     Layout.fillHeight: true
                                                     visible: win.curGame.shaders !== "0"
-                                                    contentWidth: width - shaderSb.gutter
+                                                    contentWidth: width
                                                     contentHeight: variantCol.implicitHeight + 4
                                                     clip: true
                                                     boundsBehavior: Flickable.StopAtBounds
@@ -935,7 +930,7 @@ ApplicationWindow {
 
                                                     ColumnLayout {
                                                         id: variantCol
-                                                        width: parent.width
+                                                        width: Math.max(0, parent.width - shaderSb.gutter)
                                                         spacing: 8
 
                                                         Repeater {
@@ -972,13 +967,18 @@ ApplicationWindow {
 
                                                                     Rectangle {
                                                                         Layout.fillWidth: true
-                                                                        implicitHeight: 40
-                                                                        radius: theme.radius
+                                                                        Layout.leftMargin: 1
+                                                                        Layout.rightMargin: 1
+                                                                        Layout.topMargin: 1
+                                                                        Layout.bottomMargin: shaderFamilyBox.isOpen ? 0 : 1
+                                                                        implicitHeight: 38
+                                                                        topLeftRadius: Math.max(0, theme.radius - 1)
+                                                                        topRightRadius: Math.max(0, theme.radius - 1)
+                                                                        bottomLeftRadius: shaderFamilyBox.isOpen ? 0 : Math.max(0, theme.radius - 1)
+                                                                        bottomRightRadius: shaderFamilyBox.isOpen ? 0 : Math.max(0, theme.radius - 1)
                                                                         color: sfHeaderHover.hovered
                                                                                ? theme.surfaceRaised
                                                                                : "transparent"
-
-                                                                        Behavior on color { ColorAnimation { duration: 70 } }
 
                                                                         HoverHandler {
                                                                             id: sfHeaderHover
@@ -990,29 +990,28 @@ ApplicationWindow {
 
                                                                         RowLayout {
                                                                             anchors.fill: parent
-                                                                            anchors.leftMargin: 12
-                                                                            anchors.rightMargin: 12
+                                                                            anchors.leftMargin: 11
+                                                                            anchors.rightMargin: 11
                                                                             spacing: 9
 
-                                                                            Canvas {
+                                                                            Item {
                                                                                 Layout.preferredWidth: 11
                                                                                 Layout.preferredHeight: 11
                                                                                 rotation: shaderFamilyBox.isOpen ? 90 : 0
-                                                                                Behavior on rotation { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                                                                 readonly property color col: shaderFamilyBox.containsActive ? theme.accent : theme.muted
-                                                                                onColChanged: requestPaint()
-                                                                                onPaint: {
-                                                                                    const ctx = getContext("2d")
-                                                                                    ctx.clearRect(0, 0, width, height)
-                                                                                    ctx.strokeStyle = col
-                                                                                    ctx.lineWidth = 1.6
-                                                                                    ctx.lineCap = "round"
-                                                                                    ctx.lineJoin = "round"
-                                                                                    ctx.beginPath()
-                                                                                    ctx.moveTo(3.5, 2)
-                                                                                    ctx.lineTo(7.5, 5.5)
-                                                                                    ctx.lineTo(3.5, 9)
-                                                                                    ctx.stroke()
+                                                                                Rectangle {
+                                                                                    width: 6; height: 1.6; radius: 0.8
+                                                                                    color: parent.col; antialiasing: true
+                                                                                    anchors.centerIn: parent
+                                                                                    anchors.verticalCenterOffset: -1.55
+                                                                                    rotation: 45
+                                                                                }
+                                                                                Rectangle {
+                                                                                    width: 6; height: 1.6; radius: 0.8
+                                                                                    color: parent.col; antialiasing: true
+                                                                                    anchors.centerIn: parent
+                                                                                    anchors.verticalCenterOffset: 1.55
+                                                                                    rotation: -45
                                                                                 }
                                                                             }
 
@@ -1211,7 +1210,7 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                     Layout.fillHeight: true
                                                     visible: win.curGame.upscale === "1"
-                                                    contentWidth: width - upSb.gutter
+                                                    contentWidth: width
                                                     contentHeight: upOptCol.implicitHeight + 4
                                                     clip: true
                                                     boundsBehavior: Flickable.StopAtBounds
@@ -1219,7 +1218,7 @@ ApplicationWindow {
 
                                                     ColumnLayout {
                                                         id: upOptCol
-                                                        width: parent.width
+                                                        width: Math.max(0, parent.width - upSb.gutter)
                                                         spacing: 10
 
                                                         readonly property var prof: win.curGame.upscale_profile || ({})
@@ -1287,13 +1286,18 @@ ApplicationWindow {
 
                                                                         Rectangle {
                                                                             Layout.fillWidth: true
-                                                                            implicitHeight: 40
-                                                                            radius: theme.radius
+                                                                            Layout.leftMargin: 1
+                                                                            Layout.rightMargin: 1
+                                                                            Layout.topMargin: 1
+                                                                            Layout.bottomMargin: upFamilyBox.isOpen ? 0 : 1
+                                                                            implicitHeight: 38
+                                                                            topLeftRadius: Math.max(0, theme.radius - 1)
+                                                                            topRightRadius: Math.max(0, theme.radius - 1)
+                                                                            bottomLeftRadius: upFamilyBox.isOpen ? 0 : Math.max(0, theme.radius - 1)
+                                                                            bottomRightRadius: upFamilyBox.isOpen ? 0 : Math.max(0, theme.radius - 1)
                                                                             color: ufHeaderHover.hovered
                                                                                    ? theme.surfaceRaised
                                                                                    : "transparent"
-
-                                                                            Behavior on color { ColorAnimation { duration: 70 } }
 
                                                                             HoverHandler {
                                                                                 id: ufHeaderHover
@@ -1305,29 +1309,28 @@ ApplicationWindow {
 
                                                                             RowLayout {
                                                                                 anchors.fill: parent
-                                                                                anchors.leftMargin: 12
-                                                                                anchors.rightMargin: 12
+                                                                                anchors.leftMargin: 11
+                                                                                anchors.rightMargin: 11
                                                                                 spacing: 9
 
-                                                                                Canvas {
+                                                                                Item {
                                                                                     Layout.preferredWidth: 11
                                                                                     Layout.preferredHeight: 11
                                                                                     rotation: upFamilyBox.isOpen ? 90 : 0
-                                                                                    Behavior on rotation { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                                                                     readonly property color col: upFamilyBox.containsActive ? theme.accentSecondary : theme.muted
-                                                                                    onColChanged: requestPaint()
-                                                                                    onPaint: {
-                                                                                        const ctx = getContext("2d")
-                                                                                        ctx.clearRect(0, 0, width, height)
-                                                                                        ctx.strokeStyle = col
-                                                                                        ctx.lineWidth = 1.6
-                                                                                        ctx.lineCap = "round"
-                                                                                        ctx.lineJoin = "round"
-                                                                                        ctx.beginPath()
-                                                                                        ctx.moveTo(3.5, 2)
-                                                                                        ctx.lineTo(7.5, 5.5)
-                                                                                        ctx.lineTo(3.5, 9)
-                                                                                        ctx.stroke()
+                                                                                    Rectangle {
+                                                                                        width: 6; height: 1.6; radius: 0.8
+                                                                                        color: parent.col; antialiasing: true
+                                                                                        anchors.centerIn: parent
+                                                                                        anchors.verticalCenterOffset: -1.55
+                                                                                        rotation: 45
+                                                                                    }
+                                                                                    Rectangle {
+                                                                                        width: 6; height: 1.6; radius: 0.8
+                                                                                        color: parent.col; antialiasing: true
+                                                                                        anchors.centerIn: parent
+                                                                                        anchors.verticalCenterOffset: 1.55
+                                                                                        rotation: -45
                                                                                     }
                                                                                 }
 
@@ -1403,9 +1406,6 @@ ApplicationWindow {
                                                                                     border.color: sel
                                                                                                   ? Qt.rgba(theme.accentSecondary.r, theme.accentSecondary.g, theme.accentSecondary.b, 0.65)
                                                                                                   : (upOptHover.hovered ? theme.borderStrong : theme.border)
-
-                                                                                    Behavior on color { ColorAnimation { duration: 70 } }
-                                                                                    Behavior on border.color { ColorAnimation { duration: 70 } }
 
                                                                                     HoverHandler {
                                                                                         id: upOptHover
@@ -1664,7 +1664,6 @@ ApplicationWindow {
                                                                 implicitHeight: 24
                                                                 radius: Math.max(4, theme.radiusSm - 2)
                                                                 color: sel ? theme.accent : (fpsHover.hovered ? theme.surfaceRaised : "transparent")
-                                                                Behavior on color { ColorAnimation { duration: 70 } }
                                                                 HoverHandler { id: fpsHover; cursorShape: Qt.PointingHandCursor }
                                                                 TapHandler {
                                                                     onTapped: {
@@ -1693,7 +1692,6 @@ ApplicationWindow {
                                                             implicitHeight: 24
                                                             radius: Math.max(4, theme.radiusSm - 2)
                                                             color: sel ? theme.accent : (customFpsHover.hovered ? theme.surfaceRaised : "transparent")
-                                                            Behavior on color { ColorAnimation { duration: 70 } }
                                                             HoverHandler { id: customFpsHover; cursorShape: Qt.PointingHandCursor }
                                                             TapHandler {
                                                                 onTapped: {

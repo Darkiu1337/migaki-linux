@@ -262,8 +262,8 @@ Dialog {
                             required property var modelData
                             readonly property bool rowChecked: Boolean(root.selectedMap[modelData.path])
                             width: ListView.view.width - decFoldersSb.gutter
-                            height: 32
-                            radius: Math.min(4, theme.radius)
+                            height: 34
+                            radius: theme.radiusSm
                             color: rowChecked
                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
                                    : theme.background
@@ -278,19 +278,35 @@ Dialog {
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 6
+                                anchors.leftMargin: 10
                                 anchors.rightMargin: 10
                                 spacing: 8
 
-                                CheckBox {
-                                    checked: folderRowCard.rowChecked
-                                    onToggled: root.setFolderSelected(modelData.path, checked)
+                                // Slim desktop checkbox (avoids Material CheckBox's 48px vertical overflow)
+                                Rectangle {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    Layout.alignment: Qt.AlignVCenter
+                                    radius: 4
+                                    color: folderRowCard.rowChecked ? theme.accent : theme.surfaceRaised
+                                    border.width: 1
+                                    border.color: folderRowCard.rowChecked ? theme.accent : theme.borderStrong
+
+                                    Label {
+                                        anchors.centerIn: parent
+                                        visible: folderRowCard.rowChecked
+                                        text: "✓"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: theme.accentForeground
+                                    }
                                 }
 
                                 Rectangle {
+                                    Layout.alignment: Qt.AlignVCenter
                                     implicitWidth: badgeLbl.implicitWidth + 10
                                     implicitHeight: 18
-                                    radius: Math.min(3, theme.radius)
+                                    radius: 4
                                     color: modelData.category === "img"
                                            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
                                            : theme.surfaceRaised
@@ -298,7 +314,7 @@ Dialog {
                                         id: badgeLbl
                                         anchors.centerIn: parent
                                         text: modelData.category === "img" ? "IMG" : "AUDIO"
-                                        font.bold: true
+                                        font.weight: Font.DemiBold
                                         font.pixelSize: Math.max(9, theme.textSize - 4)
                                         color: modelData.category === "img" ? theme.accent : theme.muted
                                     }
@@ -306,14 +322,16 @@ Dialog {
 
                                 Label {
                                     Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
                                     text: modelData.path
                                     elide: Text.ElideMiddle
-                                    font.family: "monospace"
+                                    font.family: theme.monoFont
                                     font.pixelSize: theme.textSize - 2
                                     color: theme.foreground
                                 }
 
                                 Label {
+                                    Layout.alignment: Qt.AlignVCenter
                                     text: qsTr("%1 file(s)").arg(modelData.total_count || 0)
                                     font.pixelSize: theme.textSize - 2
                                     color: theme.muted

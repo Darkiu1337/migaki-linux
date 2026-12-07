@@ -35,9 +35,6 @@ Item {
         }
         border.width: (btn.primary || btn.danger || btn.ghost) ? 0 : 1
         border.color: hover.hovered ? theme.borderStrong : theme.border
-
-        Behavior on color { ColorAnimation { duration: 70 } }
-        Behavior on border.color { ColorAnimation { duration: 70 } }
     }
 
     Label {
@@ -52,7 +49,6 @@ Item {
             if (btn.ghost) return hover.hovered ? theme.foreground : theme.muted
             return theme.foreground
         }
-        Behavior on color { ColorAnimation { duration: 70 } }
     }
 
     HoverHandler {

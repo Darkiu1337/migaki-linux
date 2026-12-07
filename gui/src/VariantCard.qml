@@ -26,9 +26,6 @@ Rectangle {
                   ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.65)
                   : (cardHover.hovered ? theme.borderStrong : theme.border)
 
-    Behavior on color { ColorAnimation { duration: 75 } }
-    Behavior on border.color { ColorAnimation { duration: 75 } }
-
     HoverHandler {
         id: cardHover
         cursorShape: Qt.PointingHandCursor

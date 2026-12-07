@@ -21,6 +21,5 @@ ScrollBar {
                : (sb.hovered
                   ? theme.borderStrong
                   : Qt.rgba(theme.muted.r, theme.muted.g, theme.muted.b, 0.35))
-        Behavior on color { ColorAnimation { duration: 75 } }
     }
 }

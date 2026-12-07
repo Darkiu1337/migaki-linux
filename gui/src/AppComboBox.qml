@@ -107,9 +107,6 @@ Item {
                       ? theme.accent
                       : (triggerHover.hovered || root.activeFocus ? theme.borderStrong : theme.border)
 
-        Behavior on color { ColorAnimation { duration: 75 } }
-        Behavior on border.color { ColorAnimation { duration: 75 } }
-
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 11
@@ -127,30 +124,28 @@ Item {
                        : theme.muted
             }
 
-            // Crisp custom vector chevron that rotates smoothly on open
-            Canvas {
+            // Pure-GPU vector chevron (zero Canvas FBO overhead)
+            Item {
                 id: chevron
                 Layout.preferredWidth: 12
                 Layout.preferredHeight: 12
-                rotation: menuPopup.opened ? 180 : 0
-                Behavior on rotation { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-
+                rotation: menuPopup.opened ? 270 : 90
                 readonly property color strokeColor: menuPopup.opened
                                                      ? theme.accent
                                                      : (triggerHover.hovered ? theme.foreground : theme.muted)
-                onStrokeColorChanged: requestPaint()
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = strokeColor
-                    ctx.lineWidth = 1.6
-                    ctx.lineCap = "round"
-                    ctx.lineJoin = "round"
-                    ctx.beginPath()
-                    ctx.moveTo(2.5, 4.2)
-                    ctx.lineTo(6.0, 7.8)
-                    ctx.lineTo(9.5, 4.2)
-                    ctx.stroke()
+                Rectangle {
+                    width: 6; height: 1.6; radius: 0.8
+                    color: parent.strokeColor; antialiasing: true
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: -1.55
+                    rotation: 45
+                }
+                Rectangle {
+                    width: 6; height: 1.6; radius: 0.8
+                    color: parent.strokeColor; antialiasing: true
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: 1.55
+                    rotation: -45
                 }
             }
         }
@@ -241,8 +236,6 @@ Item {
                            : (optHover.hovered ? theme.surfaceHover : "transparent")
                     border.width: optRow.isCurrent ? 1 : 0
                     border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
-
-                    Behavior on color { ColorAnimation { duration: 60 } }
 
                     RowLayout {
                         anchors.fill: parent

@@ -47,7 +47,6 @@ T.TextField {
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
         opacity: field.activeFocus ? 0.65 : 0.9
-        Behavior on opacity { NumberAnimation { duration: 90 } }
     }
 
     background: Rectangle {
@@ -58,33 +57,30 @@ T.TextField {
                       ? theme.accent
                       : (fieldHover.hovered ? theme.borderStrong : theme.border)
 
-        Behavior on color { ColorAnimation { duration: 75 } }
-        Behavior on border.color { ColorAnimation { duration: 75 } }
-
-        // Minimal vector magnifier when searchStyle is enabled
-        Canvas {
+        // Pure-GPU vector magnifier when searchStyle is enabled (zero Canvas overhead)
+        Item {
             visible: field.searchStyle
             width: 14
             height: 14
             anchors.left: parent.left
             anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-
             readonly property color iconColor: field.activeFocus ? theme.accent : theme.muted
-            onIconColorChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = iconColor
-                ctx.lineWidth = 1.5
-                ctx.lineCap = "round"
-                ctx.beginPath()
-                ctx.arc(6, 6, 4.2, 0, Math.PI * 2)
-                ctx.stroke()
-                ctx.beginPath()
-                ctx.moveTo(9.3, 9.3)
-                ctx.lineTo(12.5, 12.5)
-                ctx.stroke()
+
+            Rectangle {
+                x: 1; y: 1
+                width: 9; height: 9; radius: 4.5
+                color: "transparent"
+                border.width: 1.5
+                border.color: parent.iconColor
+                antialiasing: true
+            }
+            Rectangle {
+                x: 8.2; y: 9.8
+                width: 5; height: 1.5; radius: 0.75
+                color: parent.iconColor
+                rotation: 45
+                antialiasing: true
             }
         }
     }
