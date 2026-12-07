@@ -168,6 +168,57 @@ class RpgMakerTests(TempDirTestCase):
         self.assertTrue(off_second["ok"])
         self.assertFalse(off_second["active"])
 
+    def test_sync_installed_plugins_updates_outdated_and_skips_unrelated(self) -> None:
+        root, js = self.make_mv_game("sync-test")
+        # Enable live_editor and hide_textbox, then replace live_editor with an older Migaki copy.
+        rpg_tools.toggle_plugin(
+            root, "live_editor", True, state_path=self.state_path, backup_dir=self.backup_dir
+        )
+        rpg_tools.toggle_plugin(
+            root, "hide_textbox", True, state_path=self.state_path, backup_dir=self.backup_dir
+        )
+        live_path = js / "plugins" / "Migaki_LiveEditor.js"
+        old_migaki_js = (
+            "/*:\n * @author Migaki\n * Installed and managed automatically by Migaki.\n */\n"
+            "(function(){ /* old version without set_lang */ })();\n"
+        )
+        live_path.write_text(old_migaki_js, encoding="utf-8")
+
+        # Simulate a non-Migaki custom file for a disabled plugin: must not be touched.
+        custom_path = js / "plugins" / "Migaki_NoAltSkip.js"
+        custom_path.write_text("// user custom script\n", encoding="utf-8")
+
+        updated = rpg_tools.sync_installed_plugins(
+            root, state_path=self.state_path, backup_dir=self.backup_dir
+        )
+        self.assertEqual(updated, ["live_editor"])
+        self.assertEqual(
+            live_path.read_text(encoding="utf-8"),
+            rpg_tools.PLUGINS["live_editor"].source,
+        )
+        self.assertEqual(custom_path.read_text(encoding="utf-8"), "// user custom script\n")
+
+        # Second sync is a no-op because everything is already up to date.
+        self.assertEqual(
+            rpg_tools.sync_installed_plugins(
+                root, state_path=self.state_path, backup_dir=self.backup_dir
+            ),
+            [],
+        )
+
+        # Even if enabled in plugins.js, an unrelated non-Migaki file must not be overwritten.
+        self.write(
+            js / "plugins.js",
+            'var $plugins = [{"name":"Migaki_NoAltSkip","status":true,"description":"x","parameters":{}}];\n',
+        )
+        self.assertEqual(
+            rpg_tools.sync_installed_plugins(
+                root, state_path=self.state_path, backup_dir=self.backup_dir
+            ),
+            [],
+        )
+        self.assertEqual(custom_path.read_text(encoding="utf-8"), "// user custom script\n")
+
     def test_preserves_cp932_encoding(self) -> None:
         root, js = self.make_mv_game("cp932")
         original_text = (

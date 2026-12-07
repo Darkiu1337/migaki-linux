@@ -365,6 +365,11 @@ void RpgEditorServer::handleTextMessage(const QByteArray &utf8) {
     } else if (type == "ack") {
         const QString msg = obj.value("message").toString();
         const bool ok = obj.value("ok").toBool(true);
+        // Older Migaki_LiveEditor.js copies inside already-running games do not
+        // recognise `set_lang`; suppress that noisy error (disk copy auto-updates
+        // for the next launch).
+        if (!ok && msg == "Unknown action: set_lang")
+            return;
         if (!msg.isEmpty()) {
             m_lastMessage = msg;
             m_lastError = !ok;

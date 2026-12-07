@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 
-// Crisp, slim desktop text input matching Migaki's surface & border tokens.
-TextField {
+// Crisp, slim desktop text input built on QtQuick.Templates.TextField so
+// Material's Android floating-label animation never overlaps the top border.
+T.TextField {
     id: field
 
     property bool showClear: false
@@ -22,10 +24,30 @@ TextField {
     placeholderTextColor: theme.muted
     selectionColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.32)
     selectedTextColor: theme.foreground
+    selectByMouse: true
     verticalAlignment: TextInput.AlignVCenter
+    clip: true
 
     HoverHandler {
         id: fieldHover
+    }
+
+    // Clean static desktop placeholder: stays neatly centered inside the field
+    // when empty and hides immediately once the user types.
+    Label {
+        id: placeholderLabel
+        visible: field.length === 0 && !field.preeditText && field.placeholderText.length > 0
+        x: field.leftPadding
+        y: field.topPadding
+        width: Math.max(0, field.width - field.leftPadding - field.rightPadding)
+        height: Math.max(0, field.height - field.topPadding - field.bottomPadding)
+        text: field.placeholderText
+        font: field.font
+        color: field.placeholderTextColor
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+        opacity: field.activeFocus ? 0.65 : 0.9
+        Behavior on opacity { NumberAnimation { duration: 90 } }
     }
 
     background: Rectangle {

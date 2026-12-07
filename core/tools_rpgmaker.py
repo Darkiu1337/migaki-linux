@@ -1752,6 +1752,120 @@ def inspect_plugin(game_dir: str | Path, plugin_meta: dict) -> tuple[bool, list[
     return file_ok and reg_ok, problems
 
 
+def _expected_plugin_bytes(plugin_key: str, *, include_user_lang: bool = True) -> bytes:
+    spec = PLUGINS[plugin_key]
+    plugin_source = spec.source
+    if plugin_key == LIVE_EDITOR and include_user_lang:
+        try:
+            cfg_data = json.loads(Path(paths.CONFIG_JSON).read_text(encoding="utf-8"))
+            lang = str(cfg_data.get("language") or "en").strip()
+            if lang in ("pt-BR", "pt"):
+                plugin_source = plugin_source.replace(
+                    'var DEFAULT_LANG = "en";', 'var DEFAULT_LANG = "pt-BR";', 1
+                )
+        except (OSError, ValueError):
+            pass
+    return plugin_source.encode("utf-8")
+
+
+def _looks_like_migaki_plugin(path: Path) -> bool:
+    try:
+        head = path.read_bytes()[:4096].decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    return (
+        "Installed and managed automatically by Migaki." in head
+        or "@author Migaki" in head
+    )
+
+
+def sync_installed_plugins(
+    game_dir: str | Path,
+    game_id: str = "",
+    state_path: str | Path | None = None,
+    backup_dir: str | Path | None = None,
+) -> list[str]:
+    """Refresh any enabled Migaki-managed plugins whose on-disk copy is outdated.
+
+    Only touches plugins already enabled in ``plugins.js`` and owned by Migaki
+    (matching the recorded manifest SHA-256 or carrying Migaki's plugin header).
+    Returns the list of plugin keys that were updated.
+    """
+    root = Path(game_dir)
+    js_dir = find_js_dir(root)
+    if js_dir is None:
+        return []
+
+    plugins_js = js_dir / "plugins.js"
+    try:
+        text, _encoding, _bom = _read_plugins_text(plugins_js)
+    except OSError:
+        return []
+
+    state = _load_state(state_path)
+    slug = _game_key(root, game_id)
+    rpg_map = state.get("rpgmaker") if isinstance(state.get("rpgmaker"), dict) else {}
+    existing_game_state = rpg_map.get(slug) if isinstance(rpg_map, dict) else None
+    existing_plugins = (
+        existing_game_state.get("plugins")
+        if isinstance(existing_game_state, dict) and isinstance(existing_game_state.get("plugins"), dict)
+        else {}
+    )
+
+    updated: list[str] = []
+    include_user_lang = backup_dir is None and state_path is None
+
+    for key, spec in PLUGINS.items():
+        if not is_plugin_enabled(text, spec.name):
+            continue
+        plugin_target = js_dir / "plugins" / spec.filename
+        expected_bytes = _expected_plugin_bytes(key, include_user_lang=include_user_lang)
+        expected_sha = _sha256_bytes(expected_bytes)
+
+        manifest = existing_plugins.get(key) if isinstance(existing_plugins.get(key), dict) else {}
+        recorded_sha = str(manifest.get("plugin_sha256") or "")
+
+        if plugin_target.is_file():
+            try:
+                current_sha = _sha256_file(plugin_target)
+            except OSError:
+                continue
+            if current_sha == expected_sha:
+                continue
+            matches_manifest = bool(recorded_sha) and current_sha == recorded_sha
+            if not matches_manifest and not _looks_like_migaki_plugin(plugin_target):
+                continue
+            if not matches_manifest:
+                _backup_file(plugin_target, _backups_root(backup_dir), slug, spec.filename + ".old")
+
+        try:
+            _atomic_write(plugin_target, expected_bytes)
+        except OSError:
+            continue
+
+        game_state = _state_game(state, slug)
+        plugins_dict = game_state.get("plugins")
+        if not isinstance(plugins_dict, dict):
+            plugins_dict = game_state["plugins"] = {}
+        entry = dict(plugins_dict.get(key)) if isinstance(plugins_dict.get(key), dict) else {}
+        entry.update({
+            "name": spec.name,
+            "plugin_path": _rel(plugin_target, root),
+            "plugin_sha256": expected_sha,
+            "plugins_js_path": _rel(plugins_js, root),
+        })
+        plugins_dict[key] = entry
+        game_state["game_dir"] = str(root)
+        updated.append(key)
+
+    if updated:
+        try:
+            _save_state(state_path, state)
+        except OSError:
+            pass
+    return updated
+
+
 def _install_plugin(
     game_dir: Path,
     js_dir: Path,
@@ -1791,18 +1905,7 @@ def _install_plugin(
     updated = register_plugin_in_text(updated, spec.name, spec.description)
     updated, disabled_incompatible = disable_incompatible_mz_plugins(js_dir, updated)
 
-    plugin_source = spec.source
-    if plugin_key == LIVE_EDITOR and backup_dir is None:
-        try:
-            cfg_data = json.loads(Path(paths.CONFIG_JSON).read_text(encoding="utf-8"))
-            lang = str(cfg_data.get("language") or "en").strip()
-            if lang in ("pt-BR", "pt"):
-                plugin_source = plugin_source.replace(
-                    'var DEFAULT_LANG = "en";', 'var DEFAULT_LANG = "pt-BR";', 1
-                )
-        except (OSError, ValueError):
-            pass
-    plugin_bytes = plugin_source.encode("utf-8")
+    plugin_bytes = _expected_plugin_bytes(plugin_key, include_user_lang=(backup_dir is None))
     _atomic_write(plugin_target, plugin_bytes)
 
     updated_bytes = _encode_plugins(updated, encoding, has_bom)

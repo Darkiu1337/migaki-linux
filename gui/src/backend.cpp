@@ -1536,7 +1536,7 @@ void Backend::resolvePrompt(int buttonIndex) {
 }
 
 void Backend::startLaunchProcess(const QString &gid, const QString &mode) {
-    runCoreJson({"command", gid, "--mode", mode}, [this, gid, mode](const QJsonObject &obj, bool ok, const QString &err) {
+    runCoreJson({"command", gid, "--mode", mode, "--sync-plugins"}, [this, gid, mode](const QJsonObject &obj, bool ok, const QString &err) {
         if (!ok) {
             showToast(tr("Failed to build launch command: %1").arg(err), true);
             return;
@@ -1564,6 +1564,11 @@ void Backend::startLaunchProcess(const QString &gid, const QString &mode) {
 
         clearLog();
         const QString stamp = QDateTime::currentDateTime().toString("HH:mm:ss");
+        QStringList updatedPlugins;
+        for (const auto &v : obj.value("updated_plugins").toArray())
+            updatedPlugins.append(v.toString());
+        if (!updatedPlugins.isEmpty())
+            appendLog(QString("[%1] Updated RPG Maker plugin(s): %2\n").arg(stamp, updatedPlugins.join(", ")));
         appendLog(QString("[%1] %2 — %3\n$ %4\n\n").arg(stamp, gameName, modeLabel, argv.join(' ')));
 
         auto *proc = new QProcess(this);

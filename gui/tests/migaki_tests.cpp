@@ -348,10 +348,16 @@ private slots:
         client.write(makeMasked(ceMsg));
         const QByteArray evalMsg = R"({"type":"eval_result","ok":true,"code":"1+1","output":"2"})";
         client.write(makeMasked(evalMsg));
+        // Older plugins replying "Unknown action: set_lang" must not emit an error toast.
+        QSignalSpy toastSpy(&server, &RpgEditorServer::toastRequested);
+        const QByteArray oldAck = R"({"type":"ack","ok":false,"message":"Unknown action: set_lang"})";
+        client.write(makeMasked(oldAck));
         client.flush();
 
         QTRY_COMPARE_WITH_TIMEOUT(server.commonEvents().size(), 1, 2000);
         QTRY_VERIFY_WITH_TIMEOUT(server.evalLog().contains("> 1+1\n2"), 2000);
+        QTest::qWait(50);
+        QCOMPARE(toastSpy.count(), 0);
     }
 };
 

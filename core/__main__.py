@@ -20,6 +20,14 @@ def _jprint(obj):
     print(json.dumps(obj, ensure_ascii=False))
 
 
+def _sync_rpgmaker_plugins(path, gid=""):
+    if not path or not os.path.exists(path):
+        return []
+    from . import tools_rpgmaker
+    root = path if os.path.isdir(path) else os.path.dirname(path)
+    return tools_rpgmaker.sync_installed_plugins(root, game_id=gid)
+
+
 def _launch(args):
     from . import commands, store, system
     game = store.load_games().get(args.gid)
@@ -30,6 +38,7 @@ def _launch(args):
     if not os.path.exists(path):
         print(f"error: path no longer exists: {path}", file=sys.stderr)
         return 1
+    _sync_rpgmaker_plugins(path, args.gid)
     if commands.filter_disabled(game):
         commands.disable_filter_env(os.environ)
     tr = game.get("translate") or {}
@@ -58,6 +67,9 @@ def _command(args):
     if not game:
         _jprint({"error": f"unknown game id '{args.gid}'"})
         return 1
+    updated_plugins = []
+    if getattr(args, "sync_plugins", False):
+        updated_plugins = _sync_rpgmaker_plugins(game.get("path", ""), args.gid)
     if args.mode == "unfiltered":
         argv = commands.build_unfiltered_command(game, args.gid)
         disable_vk = True
@@ -77,6 +89,7 @@ def _command(args):
         "disable_vkbasalt": disable_vk,
         "mode": mode_label,
         "command": ("DISABLE_VKBASALT=1 " if disable_vk else "") + " ".join(argv),
+        "updated_plugins": updated_plugins,
     })
     return 0
 
@@ -275,7 +288,9 @@ def _tools_status(args):
     }
     root = det.get("root") or (path if os.path.isdir(path) else os.path.dirname(path))
     if det.get("supports_rpgmaker_tools") and root:
+        updated_plugins = tools_rpgmaker.sync_installed_plugins(root, game_id=gid)
         rpg = tools_rpgmaker.status(root, game_id=gid)
+        rpg["updated_plugins"] = updated_plugins
         rpg["decrypter"] = tools_rpgmaker_decrypt.scan_game(root)
     else:
         rpg = {"supported": False}
@@ -526,6 +541,7 @@ def build_parser():
     p = sub.add_parser("command")
     p.add_argument("gid")
     p.add_argument("--mode", choices=("normal", "unfiltered", "translate", "translate-setup"), default="normal")
+    p.add_argument("--sync-plugins", action="store_true")
     p.set_defaults(fn=_command)
 
     p = sub.add_parser("add")
