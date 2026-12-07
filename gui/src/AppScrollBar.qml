@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// Slim Omarchy-styled vertical scrollbar with a helper `gutter` property
-// so scrollable views reserve clean space instead of overlapping content.
+// Slim vertical scrollbar with a helper `gutter` property so scrollable views
+// reserve clean space instead of overlapping content.
 ScrollBar {
     id: sb
     policy: ScrollBar.AsNeeded
@@ -19,7 +19,8 @@ ScrollBar {
         color: sb.pressed
                ? theme.accent
                : (sb.hovered
-                  ? theme.muted
-                  : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.24))
+                  ? theme.borderStrong
+                  : Qt.rgba(theme.muted.r, theme.muted.g, theme.muted.b, 0.35))
+        Behavior on color { ColorAnimation { duration: 75 } }
     }
 }

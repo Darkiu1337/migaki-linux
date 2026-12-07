@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Sleek desktop shader variant card adapted to Omarchy's live theme.
+// Sleek desktop shader variant card styled with Migaki's indigo & cyan/violet palette.
 Rectangle {
     id: card
 
@@ -16,13 +16,18 @@ Rectangle {
 
     signal clicked()
 
-    implicitHeight: contentCol.implicitHeight + 14
-    radius: Math.min(5, theme.radius)
+    implicitHeight: contentCol.implicitHeight + 16
+    radius: theme.radiusSm
     color: selected
-           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.16)
-           : (cardHover.hovered ? theme.surfaceRaised : theme.surface)
-    border.width: selected ? 1.5 : 1
-    border.color: selected ? theme.accent : theme.border
+           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.13 : 0.14)
+           : (cardHover.hovered ? theme.surfaceHover : theme.surfaceRaised)
+    border.width: 1
+    border.color: selected
+                  ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.65)
+                  : (cardHover.hovered ? theme.borderStrong : theme.border)
+
+    Behavior on color { ColorAnimation { duration: 75 } }
+    Behavior on border.color { ColorAnimation { duration: 75 } }
 
     HoverHandler {
         id: cardHover
@@ -35,11 +40,11 @@ Rectangle {
     ColumnLayout {
         id: contentCol
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
-        anchors.topMargin: 7
-        anchors.bottomMargin: 7
-        spacing: 3
+        anchors.leftMargin: 11
+        anchors.rightMargin: 11
+        anchors.topMargin: 8
+        anchors.bottomMargin: 8
+        spacing: 4
 
         RowLayout {
             Layout.fillWidth: true
@@ -52,22 +57,23 @@ Rectangle {
                     required property string modelData
                     implicitWidth: badgeLbl.implicitWidth + 10
                     implicitHeight: 18
-                    radius: Math.min(3, theme.radius)
+                    radius: 4
                     color: modelData === "SOFT"
-                           ? Qt.rgba(theme.colors.cyan.r, theme.colors.cyan.g, theme.colors.cyan.b, 0.18)
+                           ? Qt.rgba(theme.colors.cyan.r, theme.colors.cyan.g, theme.colors.cyan.b, 0.16)
                            : modelData === "3D"
-                             ? Qt.rgba(theme.colors.magenta.r, theme.colors.magenta.g, theme.colors.magenta.b, 0.18)
-                             : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+                             ? Qt.rgba(theme.accentSecondary.r, theme.accentSecondary.g, theme.accentSecondary.b, 0.18)
+                             : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
 
                     Label {
                         id: badgeLbl
                         anchors.centerIn: parent
                         text: modelData
                         font.pixelSize: Math.max(9, theme.textSize - 3)
-                        font.bold: true
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.4
                         color: modelData === "SOFT"
                                ? theme.colors.cyan
-                               : modelData === "3D" ? theme.colors.magenta : theme.accent
+                               : modelData === "3D" ? theme.accentSecondary : theme.accent
                     }
                 }
             }
@@ -77,8 +83,8 @@ Rectangle {
                       ? card.variantId.replace("_", " ")
                       : qsTr("Restore %1").arg(card.variantId.replace("_", " "))
                 font.pixelSize: theme.textSize - 1
-                font.bold: true
-                color: theme.foreground
+                font.weight: Font.DemiBold
+                color: card.selected ? theme.foreground : theme.foreground
             }
 
             Label {
@@ -106,10 +112,10 @@ Rectangle {
                         required property int index
                         width: 3
                         height: 10
-                        radius: Math.min(1, theme.radius)
+                        radius: 1.5
                         color: index < card.cost
                                ? (card.cost >= 6 ? theme.warning : theme.accent)
-                               : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.14)
+                               : Qt.rgba(theme.muted.r, theme.muted.g, theme.muted.b, 0.22)
                     }
                 }
             }

@@ -153,16 +153,30 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     modal: true
     focus: true
-    padding: 16
-    Material.roundedScale: theme.radius
-    Overlay.modal: Rectangle { color: "transparent" }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+    padding: 18
+    Material.roundedScale: theme.radiusLg
+    Overlay.modal: Rectangle { color: theme.scrim }
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
     background: Rectangle {
-        color: theme.background
+        color: theme.surface
         border.width: 1
-        border.color: theme.accent
-        radius: theme.radius
+        border.color: theme.borderStrong
+        radius: theme.radiusLg
+        clip: true
+        Rectangle {
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+            height: 2
+            radius: 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.1; color: theme.accent }
+                GradientStop { position: 0.9; color: theme.accentSecondary }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
     }
 
     ColumnLayout {

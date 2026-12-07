@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Fast, slim modal popups with transparent backdrop (no white/gray veil),
-// full 4-sided Omarchy border, and snappy 65ms opacity transitions.
+// Fast, sleek modal dialogs with dark-indigo scrim, elevated surface card,
+// subtle signature top accent line, and non-overlapping AppComboBox dropdowns.
 Item {
     id: dialogs
 
@@ -79,16 +79,30 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.accent
-            radius: theme.radius
+            border.color: theme.borderStrong
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.1; color: theme.accent }
+                    GradientStop { position: 0.9; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
 
         onOpened: pathField.forceActiveFocus()
@@ -102,22 +116,18 @@ Item {
             Label {
                 text: qsTr("Add Game")
                 font.pixelSize: theme.textSize + 4
-                font.bold: true
+                font.weight: Font.DemiBold
                 color: theme.foreground
             }
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                TextField {
+                AppTextField {
                     id: pathField
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    topInset: 0
-                    bottomInset: 0
-                    topPadding: 6
-                    bottomPadding: 6
-                    font.pixelSize: theme.textSize
+                    font.pixelSize: theme.textSize - 1
                     placeholderText: qsTr("Path to .exe, .sh, or game folder")
                     text: backend.addDraft.path || ""
                     onEditingFinished: backend.inspectAddPath(text)
@@ -137,7 +147,7 @@ Item {
                 Layout.fillWidth: true
                 visible: Boolean(backend.addDraft.detail)
                 implicitHeight: detRow.implicitHeight + 12
-                radius: Math.min(4, theme.radius)
+                radius: theme.radiusSm
                 color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.12)
                 border.width: 1
                 border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
@@ -149,7 +159,7 @@ Item {
                     spacing: 8
                     Label {
                         text: qsTr("Detected:")
-                        font.bold: true
+                        font.weight: Font.DemiBold
                         font.pixelSize: theme.textSize - 1
                         color: theme.accent
                     }
@@ -169,16 +179,13 @@ Item {
                 spacing: 12
                 Label {
                     text: qsTr("Launch Target")
-                    font.pixelSize: theme.textSize
+                    font.pixelSize: theme.textSize - 1
                     color: theme.muted
                 }
-                ComboBox {
+                AppComboBox {
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize
-                    Material.roundedScale: theme.radius
+                    fontSize: theme.textSize - 1
                     model: backend.addDraft.candidates || []
                     textRole: "label"
                     currentIndex: {
@@ -203,15 +210,11 @@ Item {
                 }
             }
 
-            TextField {
+            AppTextField {
                 id: nameField
                 Layout.fillWidth: true
                 implicitHeight: 36
-                topInset: 0
-                bottomInset: 0
-                topPadding: 6
-                bottomPadding: 6
-                font.pixelSize: theme.textSize
+                font.pixelSize: theme.textSize - 1
                 placeholderText: qsTr("Game name")
                 text: backend.addDraft.name || ""
                 onTextEdited: backend.setAddDraftField("name", text)
@@ -221,14 +224,11 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Label { text: qsTr("Runner"); font.pixelSize: theme.textSize; color: theme.muted }
-                ComboBox {
+                Label { text: qsTr("Runner"); font.pixelSize: theme.textSize - 1; color: theme.muted }
+                AppComboBox {
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize
-                    Material.roundedScale: theme.radius
+                    fontSize: theme.textSize - 1
                     model: [
                         { value: "proton", label: qsTr("Proton (Windows)") },
                         { value: "rpgmaker", label: qsTr("RPG Maker (MV/MZ)") },
@@ -303,28 +303,42 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.accent
-            radius: theme.radius
+            border.color: theme.borderStrong
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.1; color: theme.accent }
+                    GradientStop { position: 0.9; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
 
         ColumnLayout {
             width: settingsDialog.availableWidth
-            spacing: 16
+            spacing: 15
             LayoutMirroring.enabled: dialogs.rightToLeft
             LayoutMirroring.childrenInherit: true
 
             Label {
                 text: qsTr("Settings")
                 font.pixelSize: theme.textSize + 4
-                font.bold: true
+                font.weight: Font.DemiBold
                 color: theme.foreground
             }
 
@@ -332,19 +346,43 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Label {
-                    text: qsTr("Language")
-                    font.bold: true
-                    font.pixelSize: theme.textSize
+                    text: qsTr("Theme")
+                    font.weight: Font.DemiBold
+                    font.pixelSize: theme.textSize - 1
                     color: theme.foreground
                 }
-                ComboBox {
+                AppComboBox {
+                    objectName: "themeCombo"
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    fontSize: theme.textSize - 1
+                    model: [
+                        { value: "migaki", label: qsTr("Migaki (Signature)") },
+                        { value: "omarchy", label: qsTr("Omarchy (System)") }
+                    ]
+                    textRole: "label"
+                    currentIndex: backend.themeMode === "omarchy" ? 1 : 0
+                    onActivated: function(idx) {
+                        const vals = ["migaki", "omarchy"]
+                        backend.setThemeMode(vals[idx])
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Label {
+                    text: qsTr("Language")
+                    font.weight: Font.DemiBold
+                    font.pixelSize: theme.textSize - 1
+                    color: theme.foreground
+                }
+                AppComboBox {
                     objectName: "languageCombo"
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize
-                    Material.roundedScale: theme.radius
+                    fontSize: theme.textSize - 1
                     model: [
                         { value: "en", label: "English" },
                         { value: "pt-BR", label: "Português (Brasil)" }
@@ -363,34 +401,20 @@ Item {
                 spacing: 6
                 Label {
                     text: qsTr("Default Proton Build")
-                    font.bold: true
-                    font.pixelSize: theme.textSize
+                    font.weight: Font.DemiBold
+                    font.pixelSize: theme.textSize - 1
                     color: theme.foreground
                 }
-                ComboBox {
+                AppComboBox {
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize
-                    Material.roundedScale: theme.radius
+                    fontSize: theme.textSize - 1
                     model: backend.protons
                     textRole: "label"
-                    displayText: {
+                    labelForItem: function(item) {
                         void translator.language
-                        const cur = currentText || ""
-                        return cur === "umu-managed (UMU-Proton)" ? qsTr("umu-managed (UMU-Proton)") : cur
-                    }
-                    delegate: ItemDelegate {
-                        required property var modelData
-                        width: parent ? parent.width : 400
-                        implicitHeight: 30
-                        font.pixelSize: theme.textSize
-                        text: {
-                            void translator.language
-                            const lbl = modelData.label || ""
-                            return lbl === "umu-managed (UMU-Proton)" ? qsTr("umu-managed (UMU-Proton)") : lbl
-                        }
+                        const lbl = (item && item.label) ? String(item.label) : ""
+                        return lbl === "umu-managed (UMU-Proton)" ? qsTr("umu-managed (UMU-Proton)") : lbl
                     }
                     currentIndex: {
                         const cur = (backend.settings && backend.settings.proton) ? backend.settings.proton : ""
@@ -406,15 +430,21 @@ Item {
                 }
             }
 
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: theme.border
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
                 ColumnLayout {
                     spacing: 2
-                    Label { text: qsTr("Vulkan GPUs"); font.bold: true; font.pixelSize: theme.textSize; color: theme.foreground }
+                    Label { text: qsTr("Vulkan GPUs"); font.weight: Font.DemiBold; font.pixelSize: theme.textSize - 1; color: theme.foreground }
                     Label {
                         text: qsTr("%Ln GPU(s) detected", "", Math.max(0, backend.gpus.length - 1))
-                        font.pixelSize: theme.textSize - 1
+                        font.pixelSize: theme.textSize - 2
                         color: theme.muted
                     }
                 }
@@ -428,14 +458,14 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                Label { text: qsTr("Upscaler"); font.bold: true; font.pixelSize: theme.textSize; color: theme.foreground }
+                Label { text: qsTr("Upscaler"); font.weight: Font.DemiBold; font.pixelSize: theme.textSize - 1; color: theme.foreground }
                 Label {
                     text: backend.gamescopeInstalled
                           ? qsTr("Installed")
                           : qsTr("Not installed — run ./install.sh")
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
-                    font.pixelSize: theme.textSize - 1
+                    font.pixelSize: theme.textSize - 2
                     color: backend.gamescopeInstalled ? theme.success : theme.warning
                 }
             }
@@ -460,16 +490,30 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.accent
-            radius: theme.radius
+            border.color: theme.borderStrong
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.1; color: theme.accent }
+                    GradientStop { position: 0.9; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
 
         ColumnLayout {
@@ -564,16 +608,30 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.accent
-            radius: theme.radius
+            border.color: theme.borderStrong
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.1; color: theme.accent }
+                    GradientStop { position: 0.9; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
         onClosed: backend.stopThreadPicker()
 
@@ -684,16 +742,30 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.accent
-            radius: theme.radius
+            border.color: theme.borderStrong
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.1; color: theme.accent }
+                    GradientStop { position: 0.9; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
         onRejected: backend.resolvePrompt(-1)
 
@@ -744,16 +816,30 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.danger
-            radius: theme.radius
+            border.color: Qt.rgba(theme.danger.r, theme.danger.g, theme.danger.b, 0.6)
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.12; color: theme.danger }
+                    GradientStop { position: 0.88; color: theme.danger }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
 
         ColumnLayout {
@@ -806,16 +892,30 @@ Item {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        Material.roundedScale: theme.radius
-        Overlay.modal: Rectangle { color: "transparent" }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 65 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 50 } }
+        padding: 22
+        Material.roundedScale: theme.radiusLg
+        Overlay.modal: Rectangle { color: theme.scrim }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 80; easing.type: Easing.OutCubic } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 55 } }
         background: Rectangle {
-            color: theme.background
+            color: theme.surface
             border.width: 1
-            border.color: theme.accent
-            radius: theme.radius
+            border.color: theme.borderStrong
+            radius: theme.radiusLg
+            clip: true
+            Rectangle {
+                anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: theme.radiusLg; anchors.rightMargin: theme.radiusLg
+                height: 2
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.1; color: theme.accent }
+                    GradientStop { position: 0.9; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
         }
 
         ColumnLayout {

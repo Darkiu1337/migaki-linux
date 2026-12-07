@@ -1,0 +1,292 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
+
+// Bespoke desktop dropdown whose popup always opens cleanly below (or above if
+// near the window edge), never covering the trigger control itself.
+Item {
+    id: root
+
+    property var model: []
+    property string textRole: ""
+    property int currentIndex: -1
+    property string displayText: ""
+    property var labelForItem: null
+    property int fontSize: theme.textSize - 1
+    property string placeholderText: ""
+
+    signal activated(int index)
+
+    readonly property int count: {
+        if (!model) return 0
+        if (typeof model.length === "number") return model.length
+        if (typeof model.count === "number") return model.count
+        return 0
+    }
+
+    function itemAt(idx) {
+        if (!model || idx < 0 || idx >= count)
+            return undefined
+        if (typeof model.get === "function")
+            return model.get(idx)
+        return model[idx]
+    }
+
+    function textForIndex(idx) {
+        const item = itemAt(idx)
+        if (item === undefined || item === null)
+            return ""
+        if (typeof labelForItem === "function")
+            return String(labelForItem(item, idx))
+        if (textRole && typeof item === "object" && item[textRole] !== undefined)
+            return String(item[textRole])
+        return String(item)
+    }
+
+    readonly property string currentText: textForIndex(currentIndex)
+    readonly property string effectiveDisplayText: displayText.length > 0 ? displayText : (currentText.length > 0 ? currentText : placeholderText)
+
+    implicitWidth: 180
+    implicitHeight: 34
+    opacity: enabled ? 1.0 : 0.45
+    focus: true
+
+    function togglePopup() {
+        if (!enabled || count === 0)
+            return
+        if (menuPopup.opened) {
+            menuPopup.close()
+        } else {
+            const win = root.Window.window
+            const ph = menuPopup.height
+            let targetY = root.height + 5
+            if (win) {
+                const bottomY = root.mapToItem(null, 0, root.height).y
+                const topY = root.mapToItem(null, 0, 0).y
+                const spaceBelow = win.height - bottomY - 12
+                if (spaceBelow < ph && topY > ph + 12)
+                    targetY = -ph - 5
+            }
+            menuPopup.y = targetY
+            menuPopup.open()
+        }
+    }
+
+    Keys.onSpacePressed: togglePopup()
+    Keys.onReturnPressed: togglePopup()
+    Keys.onDownPressed: {
+        if (!menuPopup.opened && count > 0) {
+            const next = Math.min(count - 1, currentIndex + 1)
+            if (next !== currentIndex) {
+                currentIndex = next
+                activated(next)
+            }
+        }
+    }
+    Keys.onUpPressed: {
+        if (!menuPopup.opened && count > 0) {
+            const prev = Math.max(0, currentIndex - 1)
+            if (prev !== currentIndex) {
+                currentIndex = prev
+                activated(prev)
+            }
+        }
+    }
+
+    // Trigger box
+    Rectangle {
+        id: triggerBg
+        anchors.fill: parent
+        radius: theme.radiusSm
+        color: menuPopup.opened
+               ? theme.surfaceHover
+               : (triggerHover.hovered ? theme.surfaceHover : theme.surfaceRaised)
+        border.width: 1
+        border.color: menuPopup.opened
+                      ? theme.accent
+                      : (triggerHover.hovered || root.activeFocus ? theme.borderStrong : theme.border)
+
+        Behavior on color { ColorAnimation { duration: 75 } }
+        Behavior on border.color { ColorAnimation { duration: 75 } }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 11
+            anchors.rightMargin: 10
+            spacing: 8
+
+            Label {
+                Layout.fillWidth: true
+                text: root.effectiveDisplayText
+                elide: Text.ElideRight
+                font.pixelSize: root.fontSize
+                font.weight: Font.Medium
+                color: (root.currentIndex >= 0 || root.displayText.length > 0)
+                       ? theme.foreground
+                       : theme.muted
+            }
+
+            // Crisp custom vector chevron that rotates smoothly on open
+            Canvas {
+                id: chevron
+                Layout.preferredWidth: 12
+                Layout.preferredHeight: 12
+                rotation: menuPopup.opened ? 180 : 0
+                Behavior on rotation { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+
+                readonly property color strokeColor: menuPopup.opened
+                                                     ? theme.accent
+                                                     : (triggerHover.hovered ? theme.foreground : theme.muted)
+                onStrokeColorChanged: requestPaint()
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.strokeStyle = strokeColor
+                    ctx.lineWidth = 1.6
+                    ctx.lineCap = "round"
+                    ctx.lineJoin = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(2.5, 4.2)
+                    ctx.lineTo(6.0, 7.8)
+                    ctx.lineTo(9.5, 4.2)
+                    ctx.stroke()
+                }
+            }
+        }
+    }
+
+    HoverHandler {
+        id: triggerHover
+        enabled: root.enabled
+        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
+
+    TapHandler {
+        enabled: root.enabled
+        onTapped: root.togglePopup()
+    }
+
+    // Floating dropdown list — always opens cleanly below (or above near bottom edge)
+    Popup {
+        id: menuPopup
+        objectName: "comboPopup"
+        width: Math.max(root.width, 160)
+        readonly property int rowH: 32
+        readonly property int maxVisibleRows: 8
+        readonly property int computedHeight: Math.min(root.count, maxVisibleRows) * rowH + 12
+
+        height: Math.max(44, computedHeight)
+        x: 0
+        y: root.height + 5
+        padding: 5
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 85; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60 }
+        }
+
+        background: Rectangle {
+            radius: theme.radius
+            color: theme.surface
+            border.width: 1
+            border.color: theme.borderStrong
+
+            // Subtle signature top highlight
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                height: 1
+                opacity: 0.55
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.3; color: theme.accent }
+                    GradientStop { position: 0.7; color: theme.accentSecondary }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+        }
+
+        contentItem: ListView {
+            id: listView
+            clip: true
+            model: root.model
+            currentIndex: root.currentIndex
+            spacing: 2
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: AppScrollBar { id: popupSb }
+
+            delegate: Item {
+                id: optRow
+                required property int index
+                required property var modelData
+                readonly property bool isCurrent: index === root.currentIndex
+                readonly property string itemLabel: root.textForIndex(index)
+
+                width: listView.width - popupSb.gutter
+                height: menuPopup.rowH
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: theme.radiusSm
+                    color: optRow.isCurrent
+                           ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
+                           : (optHover.hovered ? theme.surfaceHover : "transparent")
+                    border.width: optRow.isCurrent ? 1 : 0
+                    border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
+
+                    Behavior on color { ColorAnimation { duration: 60 } }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 8
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: optRow.itemLabel
+                            elide: Text.ElideRight
+                            font.pixelSize: root.fontSize
+                            font.weight: optRow.isCurrent ? Font.DemiBold : Font.Normal
+                            color: optRow.isCurrent ? theme.accent : theme.foreground
+                        }
+
+                        Rectangle {
+                            visible: optRow.isCurrent
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: theme.accent
+                        }
+                    }
+                }
+
+                HoverHandler {
+                    id: optHover
+                    cursorShape: Qt.PointingHandCursor
+                }
+
+                TapHandler {
+                    onTapped: {
+                        root.currentIndex = optRow.index
+                        root.activated(optRow.index)
+                        menuPopup.close()
+                    }
+                }
+            }
+        }
+
+        onOpened: {
+            if (root.currentIndex >= 0 && root.currentIndex < root.count)
+                listView.positionViewAtIndex(root.currentIndex, ListView.Contain)
+        }
+    }
+}

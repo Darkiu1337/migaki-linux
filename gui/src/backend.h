@@ -13,6 +13,7 @@
 
 class FilePicker;
 class RpgEditorServer;
+class Theme;
 class Translator;
 
 // Owns Migaki's library store, runner orchestration, per-runner AniShade tools,
@@ -38,6 +39,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList protons READ protons NOTIFY systemChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
+    Q_PROPERTY(QString themeMode READ themeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool gamescopeInstalled READ gamescopeInstalled NOTIFY systemChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(QString runningGid READ runningGid NOTIFY runningChanged)
@@ -86,7 +88,9 @@ public:
     QVariantList protons() const { return m_protons; }
     QVariantMap settings() const { return m_settings; }
     QString language() const { return m_language; }
+    QString themeMode() const { return m_themeMode; }
     void setTranslator(Translator *translator);
+    void setTheme(Theme *theme);
     bool gamescopeInstalled() const { return m_gamescopeInstalled; }
     bool running() const { return m_gameProc != nullptr; }
     QString runningGid() const { return m_runningGid; }
@@ -152,6 +156,7 @@ public:
     Q_INVOKABLE void refreshGpus();
     Q_INVOKABLE void saveSetting(const QString &key, const QVariant &value);
     Q_INVOKABLE void setLanguage(const QString &lang);
+    Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void runDoctor(bool liveTest = false);
     Q_INVOKABLE void startThreadPicker();
     Q_INVOKABLE void stopThreadPicker();
@@ -177,6 +182,7 @@ signals:
     void systemChanged();
     void settingsChanged();
     void languageChanged();
+    void themeModeChanged();
     void runningChanged();
     void bridgeChanged();
     void statusChanged();
@@ -241,8 +247,10 @@ private:
     bool m_decryptBusy = false;
     QString m_decryptLog;
     RpgEditorServer *m_rpgEditor = nullptr;
+    Theme *m_theme = nullptr;
     Translator *m_translator = nullptr;
     QString m_language = "en";
+    QString m_themeMode = "migaki";
 
     QVariantList m_variants;
     QVariantList m_upscaleFilters;

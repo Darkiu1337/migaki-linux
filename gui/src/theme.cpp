@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -13,16 +14,37 @@
 
 namespace {
 
-const QHash<QString, QColor> &fallbackColors() {
+// Signature Migaki palette derived directly from migaki.svg:
+// deep midnight obsidian-indigo surfaces with luminous cyan (#22D3EE) and
+// amethyst violet (#A855F7) accents — zero muddy neutral gray.
+const QHash<QString, QColor> &migakiPalette() {
     static const QHash<QString, QColor> colors{
-        {"accent", QColor("#FFD60A")},    {"background", QColor("#0e0e10")},
-        {"foreground", QColor("#e6e6e9")}, {"selection", QColor("#3a3a40")},
-        {"muted", QColor("#8a8a96")},     {"red", QColor("#f7768e")},
-        {"green", QColor("#9ece6a")},     {"yellow", QColor("#e0af68")},
-        {"orange", QColor("#ff9e64")},    {"blue", QColor("#7aa2f7")},
-        {"magenta", QColor("#bb9af7")},   {"cyan", QColor("#7dcfff")},
+        {"accent", QColor("#22D3EE")},
+        {"accent_hover", QColor("#3CE0F8")},
+        {"accent_secondary", QColor("#A855F7")},
+        {"background", QColor("#0B0A14")},
+        {"sidebar", QColor("#100E1D")},
+        {"surface", QColor("#151226")},
+        {"surface_raised", QColor("#1D1934")},
+        {"surface_hover", QColor("#262144")},
+        {"border", QColor("#2A2447")},
+        {"border_strong", QColor("#3C3463")},
+        {"foreground", QColor("#EEF1FF")},
+        {"selection", QColor("#2A2349")},
+        {"muted", QColor("#928DB5")},
+        {"red", QColor("#F43F5E")},
+        {"green", QColor("#34D399")},
+        {"yellow", QColor("#FBBF24")},
+        {"orange", QColor("#FB923C")},
+        {"blue", QColor("#60A5FA")},
+        {"magenta", QColor("#A855F7")},
+        {"cyan", QColor("#22D3EE")},
     };
     return colors;
+}
+
+const QHash<QString, QColor> &fallbackColors() {
+    return migakiPalette();
 }
 
 const QList<QStringList> &aliases() {
@@ -57,9 +79,47 @@ QColor blend(const QColor &a, const QColor &b, double t) {
 
 } // namespace
 
+QString Theme::resolvePreferredUiFont() {
+    const QStringList installed = QFontDatabase::families();
+    static const QStringList preferred{
+        "Adwaita Sans",
+        "Inter",
+        "Plus Jakarta Sans",
+        "IBM Plex Sans",
+        "SF Pro Text",
+        "Cantarell",
+        "Noto Sans",
+    };
+    for (const QString &name : preferred) {
+        if (installed.contains(name, Qt::CaseInsensitive))
+            return name;
+    }
+    return QString();
+}
+
+QString Theme::resolvePreferredMonoFont() {
+    const QStringList installed = QFontDatabase::families();
+    static const QStringList preferred{
+        "JetBrainsMono Nerd Font",
+        "JetBrains Mono",
+        "Adwaita Mono",
+        "Maple Mono NF CN",
+        "Fira Code",
+        "Noto Sans Mono",
+    };
+    for (const QString &name : preferred) {
+        if (installed.contains(name, Qt::CaseInsensitive))
+            return name;
+    }
+    return QString("monospace");
+}
+
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_mode(directory.isEmpty() ? QString("migaki") : QString("omarchy")),
+      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory),
+      m_uiFont(resolvePreferredUiFont()),
+      m_monoFont(resolvePreferredMonoFont()) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -78,6 +138,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
         if (code == 0 && status == QProcess::NormalExit && value.isDouble() && value.toInt(-1) >= 0
             && value.toInt() != m_radius) {
             m_radius = value.toInt();
+            rebuildCache();
             emit changed();
         }
         if (m_roundingAgain) {
@@ -185,49 +246,110 @@ int Theme::readShellBaseSize(const QString &path) {
     return 0;
 }
 
+void Theme::setMode(const QString &mode) {
+    const QString norm = (mode == "omarchy") ? QString("omarchy") : QString("migaki");
+    if (norm == m_mode)
+        return;
+    m_mode = norm;
+    rebuildCache();
+    emit changed();
+}
+
 QColor Theme::color(const QString &key) const {
-    if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
-        return *it;
+    if (m_mode == "omarchy") {
+        if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
+            return *it;
+    }
     return fallbackColors().value(key, fallbackColors().value("foreground"));
 }
 
 void Theme::rebuildCache() {
-    m_accent = color("accent");
-    m_accentHover = m_accent.darker(108);
-    m_background = color("background");
-    m_foreground = color("foreground");
-    m_success = color("green");
-    m_warning = color("yellow");
-    m_danger = color("red");
-    m_dangerHover = m_danger.darker(112);
+    const bool useMigaki = (m_mode != "omarchy") || m_colors.isEmpty();
 
-    if (const auto it = m_colors.constFind("lighter_background"); it != m_colors.constEnd())
-        m_surface = *it;
-    else
-        m_surface = m_light ? blend(m_background, m_foreground, 0.045)
-                            : blend(m_background, m_foreground, 0.055);
+    if (useMigaki) {
+        const auto &p = migakiPalette();
+        m_light = false;
+        m_accent = p.value("accent");
+        m_accentHover = p.value("accent_hover");
+        m_accentSecondary = p.value("accent_secondary");
+        m_background = p.value("background");
+        m_sidebar = p.value("sidebar");
+        m_surface = p.value("surface");
+        m_surfaceRaised = p.value("surface_raised");
+        m_surfaceHover = p.value("surface_hover");
+        m_border = p.value("border");
+        m_borderStrong = p.value("border_strong");
+        m_scrim = QColor(6, 5, 13, 178);
+        m_foreground = p.value("foreground");
+        m_muted = p.value("muted");
+        m_success = p.value("green");
+        m_warning = p.value("yellow");
+        m_danger = p.value("red");
+        m_dangerHover = QColor("#FB7185");
+        m_accentForeground = QColor("#06131A");
+        m_effectiveRadius = 8;
+        m_radiusSm = 6;
+        m_radiusLg = 12;
+    } else {
+        m_light = m_omarchyLight;
+        m_accent = color("accent");
+        m_accentHover = m_light ? m_accent.darker(108) : m_accent.lighter(110);
+        m_accentSecondary = color("magenta");
+        m_background = color("background");
+        m_foreground = color("foreground");
+        m_success = color("green");
+        m_warning = color("yellow");
+        m_danger = color("red");
+        m_dangerHover = m_danger.darker(112);
 
-    m_surfaceRaised = m_light ? blend(m_background, m_foreground, 0.08)
-                              : blend(m_background, m_foreground, 0.095);
-    m_border = m_light ? blend(m_background, m_foreground, 0.16)
-                       : blend(m_background, m_foreground, 0.14);
+        if (const auto it = m_colors.constFind("dark_background"); it != m_colors.constEnd())
+            m_sidebar = *it;
+        else
+            m_sidebar = m_light ? blend(m_background, m_foreground, 0.03)
+                                : blend(m_background, QColor("#000000"), 0.22);
 
-    const QColor rawMuted = color("muted");
-    const double bgLum = luminance(m_background);
-    const double rawLum = luminance(rawMuted);
-    const double ratio = (std::max(bgLum, rawLum) + 0.05) / (std::min(bgLum, rawLum) + 0.05);
-    m_muted = (ratio >= 3.0) ? rawMuted : blend(m_foreground, m_background, 0.35);
+        if (const auto it = m_colors.constFind("lighter_background"); it != m_colors.constEnd())
+            m_surface = *it;
+        else
+            m_surface = m_light ? blend(m_background, m_foreground, 0.045)
+                                : blend(m_background, m_foreground, 0.055);
 
-    m_accentForeground = luminance(m_accent) > .179 ? QColor("#0d0d10") : QColor("#ffffff");
+        m_surfaceRaised = m_light ? blend(m_background, m_foreground, 0.08)
+                                  : blend(m_background, m_foreground, 0.095);
+        m_surfaceHover = m_light ? blend(m_background, m_foreground, 0.12)
+                                 : blend(m_background, m_foreground, 0.14);
+        m_border = m_light ? blend(m_background, m_foreground, 0.16)
+                           : blend(m_background, m_foreground, 0.14);
+        m_borderStrong = m_light ? blend(m_background, m_foreground, 0.24)
+                                 : blend(m_background, m_foreground, 0.22);
+        m_scrim = m_light ? QColor(12, 12, 18, 96) : QColor(6, 6, 10, 165);
+
+        const QColor rawMuted = color("muted");
+        const double bgLum = luminance(m_background);
+        const double rawLum = luminance(rawMuted);
+        const double ratio = (std::max(bgLum, rawLum) + 0.05) / (std::min(bgLum, rawLum) + 0.05);
+        m_muted = (ratio >= 3.0) ? rawMuted : blend(m_foreground, m_background, 0.35);
+
+        m_accentForeground = luminance(m_accent) > .179 ? QColor("#0d0d10") : QColor("#ffffff");
+        m_effectiveRadius = m_radius > 0 ? std::clamp(m_radius, 4, 12) : 8;
+        m_radiusSm = std::max(4, m_effectiveRadius - 2);
+        m_radiusLg = m_effectiveRadius + 4;
+    }
 
     m_colorsMap.clear();
     for (auto it = fallbackColors().begin(); it != fallbackColors().end(); ++it)
         m_colorsMap.insert(it.key(), it.value());
-    for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
-        m_colorsMap.insert(it.key(), it.value());
+    if (!useMigaki) {
+        for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
+            m_colorsMap.insert(it.key(), it.value());
+    }
+    m_colorsMap.insert("sidebar", m_sidebar);
     m_colorsMap.insert("surface", m_surface);
     m_colorsMap.insert("surface_raised", m_surfaceRaised);
+    m_colorsMap.insert("surface_hover", m_surfaceHover);
     m_colorsMap.insert("border", m_border);
+    m_colorsMap.insert("border_strong", m_borderStrong);
+    m_colorsMap.insert("accent_secondary", m_accentSecondary);
     m_colorsMap.insert("muted_readable", m_muted);
 }
 
@@ -264,9 +386,9 @@ void Theme::reload() {
     else
         sz = std::clamp(sz + 1, 11, 20);
 
-    if (palette.colors != m_colors || light != m_light || sz != m_textSize) {
+    if (palette.colors != m_colors || light != m_omarchyLight || sz != m_textSize) {
         m_colors = palette.colors;
-        m_light = light;
+        m_omarchyLight = light;
         m_textSize = sz;
         rebuildCache();
         emit changed();

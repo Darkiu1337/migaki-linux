@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "filepicker.h"
 #include "rpgeditorserver.h"
+#include "theme.h"
 #include "translator.h"
 
 #include <QClipboard>
@@ -110,6 +111,8 @@ Backend::Backend(const QString &repoRoot, const QString &configDir, FilePicker *
     loadStores();
     const QString savedLang = m_settings.value("language").toString().trimmed();
     m_language = (savedLang == "pt-BR" || savedLang == "pt") ? QString("pt-BR") : QString("en");
+    const QString savedTheme = m_settings.value("theme_mode").toString().trimmed();
+    m_themeMode = (savedTheme == "omarchy") ? QString("omarchy") : QString("migaki");
     m_rpgEditor->setLanguage(m_language);
 
     // Pick first game automatically so the detail pane opens populated.
@@ -196,6 +199,24 @@ void Backend::setLanguage(const QString &lang) {
     emit catalogChanged();
     emit systemChanged();
     showToast(tr("Language updated."));
+}
+
+void Backend::setTheme(Theme *theme) {
+    m_theme = theme;
+    if (m_theme)
+        m_theme->setMode(m_themeMode);
+}
+
+void Backend::setThemeMode(const QString &mode) {
+    const QString norm = (mode == "omarchy") ? QString("omarchy") : QString("migaki");
+    m_themeMode = norm;
+    m_settings.insert("theme_mode", norm);
+    saveConfigStore();
+    if (m_theme)
+        m_theme->setMode(norm);
+    emit settingsChanged();
+    emit themeModeChanged();
+    showToast(tr("Theme updated."));
 }
 
 bool Backend::startLiveEditorServer(quint16 port) {

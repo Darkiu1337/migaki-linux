@@ -1,6 +1,7 @@
 // migaki-gui — Omarchy-native Qt Quick launcher for Anime4K restoration,
 // CuNNy 2x upscaling, VN translation, and per-runner game tools.
 
+#include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -50,6 +51,13 @@ int main(int argc, char *argv[]) {
 
     QQuickStyle::setStyle("Material");
 
+    if (const QString uiFont = Theme::resolvePreferredUiFont(); !uiFont.isEmpty()) {
+        QFont appFont(uiFont);
+        appFont.setStyleStrategy(static_cast<QFont::StyleStrategy>(QFont::PreferAntialias | QFont::PreferQuality));
+        appFont.setHintingPreference(QFont::PreferFullHinting);
+        app.setFont(appFont);
+    }
+
     Translator translator;
     app.installTranslator(&translator);
 
@@ -57,6 +65,7 @@ int main(int argc, char *argv[]) {
     PortalFilePicker picker;
     Backend backend({}, {}, &picker);
     backend.setTranslator(&translator);
+    backend.setTheme(&theme);
     if (demoMode)
         backend.loadDemoData();
     else

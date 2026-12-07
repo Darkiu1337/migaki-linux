@@ -591,13 +591,9 @@ ColumnLayout {
                     font.pixelSize: theme.textSize - 1
                     color: theme.foreground
                 }
-                ComboBox {
-                    Layout.preferredWidth: 210
-                    implicitHeight: 30
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize - 1
-                    Material.roundedScale: theme.radius
+                AppComboBox {
+                    Layout.preferredWidth: 230
+                    implicitHeight: 34
                     model: [
                         { value: "auto", label: qsTr("Auto (ANGLE2 / DXVK)") },
                         { value: "angle2", label: qsTr("ANGLE2 (Direct3D -> DXVK)") },
@@ -675,13 +671,9 @@ ColumnLayout {
                     font.pixelSize: theme.textSize - 1
                     color: theme.foreground
                 }
-                ComboBox {
-                    Layout.preferredWidth: 190
-                    implicitHeight: 30
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize - 1
-                    Material.roundedScale: theme.radius
+                AppComboBox {
+                    Layout.preferredWidth: 210
+                    implicitHeight: 34
                     model: [qsTr("Shared (default)"), qsTr("Isolated per-game")]
                     currentIndex: (root.game && root.game.prefix_mode === "game") ? 1 : 0
                     onActivated: function(idx) {
@@ -703,21 +695,13 @@ ColumnLayout {
                     font.pixelSize: theme.textSize - 1
                     color: theme.foreground
                 }
-                ComboBox {
-                    Layout.preferredWidth: 200
-                    implicitHeight: 30
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize - 1
-                    Material.roundedScale: theme.radius
+                AppComboBox {
+                    Layout.preferredWidth: 220
+                    implicitHeight: 34
                     model: backend.locales
-                    displayText: currentText === "" ? qsTr("System default") : currentText
-                    delegate: ItemDelegate {
-                        required property string modelData
-                        width: parent ? parent.width : 200
-                        implicitHeight: 28
-                        font.pixelSize: theme.textSize - 1
-                        text: modelData === "" ? qsTr("System default") : modelData
+                    labelForItem: function(item) {
+                        void translator.language
+                        return item === "" ? qsTr("System default") : String(item)
                     }
                     currentIndex: {
                         const cur = (root.game && root.game.lang) ? root.game.lang : ""
@@ -790,21 +774,13 @@ ColumnLayout {
                     font.pixelSize: theme.textSize - 1
                     color: theme.foreground
                 }
-                ComboBox {
-                    Layout.preferredWidth: 200
-                    implicitHeight: 30
-                    topInset: 0
-                    bottomInset: 0
-                    font.pixelSize: theme.textSize - 1
-                    Material.roundedScale: theme.radius
+                AppComboBox {
+                    Layout.preferredWidth: 220
+                    implicitHeight: 34
                     model: backend.locales
-                    displayText: currentText === "" ? qsTr("System default") : currentText
-                    delegate: ItemDelegate {
-                        required property string modelData
-                        width: parent ? parent.width : 200
-                        implicitHeight: 28
-                        font.pixelSize: theme.textSize - 1
-                        text: modelData === "" ? qsTr("System default") : modelData
+                    labelForItem: function(item) {
+                        void translator.language
+                        return item === "" ? qsTr("System default") : String(item)
                     }
                     currentIndex: {
                         const cur = (root.game && root.game.lang) ? root.game.lang : ""

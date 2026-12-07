@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Slim desktop button (28px tall, snappy 60ms hover, zero Android Material padding/ripple lag).
+// Slim desktop button with crisp hover/press transitions and Migaki visual hierarchy.
 Item {
     id: btn
 
@@ -13,24 +13,31 @@ Item {
 
     signal clicked()
 
-    implicitWidth: Math.max(ghost ? 28 : 56, label.implicitWidth + (ghost ? 14 : 20))
-    implicitHeight: 28
+    implicitWidth: Math.max(ghost ? 30 : 62, label.implicitWidth + (ghost ? 18 : 24))
+    implicitHeight: 30
     opacity: enabled ? 1.0 : 0.42
 
     Rectangle {
         anchors.fill: parent
-        radius: Math.min(4, theme.radius)
+        radius: theme.radiusSm
         color: {
             if (btn.danger)
-                return hover.hovered ? theme.dangerHover : theme.danger
+                return tap.pressed ? Qt.darker(theme.danger, 1.12)
+                                   : (hover.hovered ? theme.dangerHover : theme.danger)
             if (btn.primary)
-                return hover.hovered ? theme.accentHover : theme.accent
+                return tap.pressed ? Qt.darker(theme.accent, 1.12)
+                                   : (hover.hovered ? theme.accentHover : theme.accent)
             if (btn.ghost)
-                return hover.hovered ? theme.surfaceRaised : "transparent"
-            return hover.hovered ? theme.surfaceRaised : theme.surface
+                return tap.pressed ? theme.surfaceHover
+                                   : (hover.hovered ? theme.surfaceRaised : "transparent")
+            return tap.pressed ? theme.surface
+                               : (hover.hovered ? theme.surfaceHover : theme.surfaceRaised)
         }
         border.width: (btn.primary || btn.danger || btn.ghost) ? 0 : 1
-        border.color: hover.hovered ? theme.accent : theme.border
+        border.color: hover.hovered ? theme.borderStrong : theme.border
+
+        Behavior on color { ColorAnimation { duration: 70 } }
+        Behavior on border.color { ColorAnimation { duration: 70 } }
     }
 
     Label {
@@ -42,8 +49,10 @@ Item {
         color: {
             if (btn.danger) return "#ffffff"
             if (btn.primary) return theme.accentForeground
+            if (btn.ghost) return hover.hovered ? theme.foreground : theme.muted
             return theme.foreground
         }
+        Behavior on color { ColorAnimation { duration: 70 } }
     }
 
     HoverHandler {
@@ -53,6 +62,7 @@ Item {
     }
 
     TapHandler {
+        id: tap
         enabled: btn.enabled
         onTapped: btn.clicked()
     }

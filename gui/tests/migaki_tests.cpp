@@ -6,6 +6,7 @@
 #include <QLocalServer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -68,6 +69,14 @@ private slots:
         const auto pal = Theme::readThemeColors(dir.path() + "/theme/colors.toml");
         QCOMPARE(pal.light, true);
         QCOMPARE(pal.colors.value("accent"), QColor("#1e66f5"));
+
+        // Signature Migaki mode overrides system gray/accent with icon-matched palette.
+        theme.setMode("migaki");
+        QCOMPARE(theme.mode(), QString("migaki"));
+        QCOMPARE(theme.light(), false);
+        QCOMPARE(theme.accent(), QColor("#22D3EE"));
+        QCOMPARE(theme.accentSecondary(), QColor("#A855F7"));
+        QCOMPARE(theme.background(), QColor("#0B0A14"));
     }
 
     void translatorSwitchesLanguages() {
@@ -193,9 +202,54 @@ private slots:
         QVERIFY(win != nullptr);
         QCOMPARE(backend.totalGameCount(), 3);
 
-        // Verify lazy tool dialogs open cleanly with full geometry and zero QML warnings.
+        // Verify responsive tiling behavior at 50%-screen widths (800px and 940px):
+        // every hero action button and MangoHud must stay strictly inside window bounds.
+        for (const int testW : {800, 940, 1180}) {
+            win->resize(testW, 760);
+            QTest::qWait(80);
+            for (const char *name : {"playButton", "abButton", "folderButton", "removeButton", "mangoHudRow"}) {
+                auto *item = win->findChild<QQuickItem *>(name);
+                QVERIFY2(item != nullptr, name);
+                QVERIFY2(item->isVisible(), name);
+                const QPointF rightEdge = item->mapToScene(QPointF(item->width(), 0));
+                QVERIFY2(rightEdge.x() <= win->width() + 1.0,
+                         qPrintable(QString("%1 clipped at width %2: rightEdge=%3")
+                                        .arg(name).arg(testW).arg(rightEdge.x())));
+            }
+        }
+        win->resize(1060, 700);
+        QTest::qWait(40);
+
         QObject *dialogs = win->findChild<QObject *>("dialogs");
         QVERIFY(dialogs != nullptr);
+
+        // Verify custom AppComboBox dropdown opens below the trigger without covering it.
+        QVERIFY(QMetaObject::invokeMethod(dialogs, "openSettings"));
+        QObject *settingsDlg = win->findChild<QObject *>("settingsDialog");
+        QVERIFY(settingsDlg != nullptr);
+        QTRY_VERIFY(settingsDlg->property("visible").toBool());
+        QObject *themeCombo = win->findChild<QObject *>("themeCombo");
+        QVERIFY(themeCombo != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(themeCombo, "togglePopup"));
+        QObject *comboPopup = themeCombo->findChild<QObject *>("comboPopup");
+        QVERIFY(comboPopup != nullptr);
+        QTRY_VERIFY(comboPopup->property("opened").toBool());
+        const double triggerH = themeCombo->property("height").toDouble();
+        const double popupY = comboPopup->property("y").toDouble();
+        const double popupH = comboPopup->property("height").toDouble();
+        QVERIFY2(popupY >= triggerH || (popupY + popupH) <= 0.0,
+                 qPrintable(QString("Dropdown overlaps trigger: popupY=%1 popupH=%2 triggerH=%3")
+                                .arg(popupY).arg(popupH).arg(triggerH)));
+        if (const QString shot = qEnvironmentVariable("MIGAKI_TEST_DROPDOWN_SHOT"); !shot.isEmpty()) {
+            theme.setMode("migaki");
+            QTest::qWait(150);
+            win->grabWindow().save(shot);
+        }
+        QVERIFY(QMetaObject::invokeMethod(comboPopup, "close"));
+        QVERIFY(QMetaObject::invokeMethod(settingsDlg, "close"));
+        QTRY_VERIFY(!settingsDlg->property("visible").toBool());
+
+        // Verify lazy tool dialogs open cleanly with full geometry and zero QML warnings.
         for (const auto &spec : QList<QPair<const char *, const char *>>{
                  {"openUnren", "unrenDialog"},
                  {"openLiveEditor", "rpgLiveEditorDialog"},
