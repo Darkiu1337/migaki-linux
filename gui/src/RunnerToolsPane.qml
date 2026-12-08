@@ -851,7 +851,7 @@ ColumnLayout {
             Label {
                 Layout.fillWidth: true
                 visible: !root.upscaleOn
-                text: qsTr("Enable 2x Upscale to change this.")
+                text: qsTr("Enable Upscale to change this.")
                 font.pixelSize: theme.textSize - 2
                 color: theme.muted
             }

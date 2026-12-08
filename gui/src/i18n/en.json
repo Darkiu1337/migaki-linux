@@ -119,7 +119,7 @@
   "Empty launch command.": "Empty launch command.",
   "Enable \"Live Editor & Trainer (F7)\" under RPG Maker Plugins and launch the game. Migaki connects automatically — you can also press F7 in-game for the compact overlay.": "Enable \"Live Editor & Trainer (F7)\" under RPG Maker Plugins and launch the game. Migaki connects automatically — you can also press F7 in-game for the compact overlay.",
   "Enable All": "Enable All",
-  "Enable 2x Upscale to change this.": "Enable 2x Upscale to change this.",
+  "Enable Upscale to change this.": "Enable Upscale to change this.",
   "Enemies 1 HP": "Enemies 1 HP",
   "Equip": "Equip",
   "Escape Battle": "Escape Battle",
